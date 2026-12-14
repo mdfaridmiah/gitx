@@ -72,6 +72,23 @@ v1.0.0.
 > with the same name. If `gitx version` does not print this project's URL, run
 > `which -a gitx`; `gitx doctor` reports it too.
 
+## A shorter name
+
+Run gitx under another name too, e.g. `gx`. The alias runs gitx itself; help,
+hints and messages then show `gx`, and git keeps using `gitx credential`.
+
+```sh
+gitx alias add gx                                   # link in ~/.local/bin, recorded in the config
+```
+
+```nix
+programs.gitx.aliases = [ "gx" ];                   # Home Manager
+inputs.gitx.packages.${system}.default.override { aliases = [ "gx" ]; }   # the package
+```
+
+gitx refuses a name another command already has (`gs` is Ghostscript) unless
+you pass `--force`, and `gitx doctor` checks that every alias still runs gitx.
+
 ## Shell completion
 
 ```sh

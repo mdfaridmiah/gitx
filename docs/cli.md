@@ -27,6 +27,7 @@ Commands:
   git          Wire git to gitx: credential helper, per-directory identity
   config       Inspect, validate and edit configuration
   doctor       Check dependencies, credentials, git wiring and SSH keys
+  alias        Extra command names for gitx, e.g. gx
   completion   Print a shell completion script (bash, zsh)
   version      Show the version
   help         Show help for a command
@@ -203,10 +204,10 @@ Commands:
   setup --files-only    Only (re)write gitx's own generated files; never the
                         user's git config (Home Manager's manageGit uses this)
   status                What is wired: the include, the credential helpers git
-                        asks for each gitx host, and the directory rules
+                        asks for each host with accounts, and the directory rules
   rollback [--dry-run]  Remove the include block and gitx's managed git config
 
-For every host with a gitx account, git asks 'gitx credential' for HTTPS
+For every host that has an account in gitx, git asks 'gitx credential' for HTTPS
 credentials. gitx answers with the account that applies to the repository
 (see 'gitx account current'), or with nothing when it cannot be sure.
 
@@ -263,6 +264,27 @@ and the account that applies in the current repository.
 --quiet prints only warnings and failures. Exits 1 when a check fails.
 ```
 
+## gitx alias
+
+```text
+Usage: gitx alias <command>
+
+Extra names for gitx, e.g. gx. An alias runs gitx itself: help, hints and
+messages show the name you typed; git keeps running 'gitx credential'.
+
+Commands:
+  add <name> [--dir <dir>] [--force]
+                Link <dir>/<name> (default ~/.local/bin) to the gitx on your
+                PATH. Refuses a name another command already has (gs is
+                Ghostscript) unless --force; never overwrites a file
+  list          Aliases and whether they run gitx
+  remove <name> Remove the alias and its link
+
+With Nix: programs.gitx.aliases = [ "gx" ]; (Home Manager), or
+gitx.override { aliases = [ "gx" ]; } for the package. Shell completion covers
+every alias: reload it after adding one.
+```
+
 ## gitx completion
 
 ```text
@@ -270,6 +292,9 @@ Usage: gitx completion <bash|zsh>
 
   bash:  eval "$(gitx completion bash)"   (in ~/.bashrc; works with bash 3.2)
   zsh:   eval "$(gitx completion zsh)"    (in ~/.zshrc, or save it as _gitx in $fpath)
+
+The script completes gitx and its aliases (gitx alias list); --name <name>
+adds more names.
 ```
 
 ## gitx version

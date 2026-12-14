@@ -44,6 +44,8 @@ $ gitx gh pr list                             # gh, as the account that applies 
 - [Security](docs/security.md): where tokens live and how they are protected
 - [Troubleshooting](docs/troubleshooting.md): wrong account, password prompts, tokens, SSH
 - [Architecture](docs/architecture.md): design and decisions
+- [Contributing](CONTRIBUTING.md): dev setup, checks, rules for the script, commit format
+- [Changelog](CHANGELOG.md): generated from the commit history
 
 ## Install
 
@@ -131,6 +133,8 @@ make lint test     # strict shellcheck + shfmt, then the bats suite
 make test-bash32   # the suite under stock macOS /bin/bash 3.2
 nix flake check    # lint, package build, tests and Home Manager checks inside Nix
 make test-hm       # programs.gitx end to end with Home Manager's real activation
+make docs          # regenerate docs/cli.md from the help text
+make changelog     # regenerate CHANGELOG.md from the commits
 ```
 
 Design: [docs/architecture.md](docs/architecture.md). License: [MIT](LICENSE).

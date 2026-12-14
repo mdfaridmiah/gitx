@@ -34,7 +34,7 @@ doctor_check() {
   assert_success
   assert_contains "${output}" "ok    gh: 2.63.0"
   assert_contains "${output}" "ok    work: token available (gh)"
-  assert_contains "${output}" "ok    credential helper: git asks gitx first for every gitx host"
+  assert_contains "${output}" "ok    credential helper: git asks gitx first for every host that has an account"
   assert_contains "${output}" "0 failures, 0 warnings"
   run gitx --quiet doctor
   assert_success

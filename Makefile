@@ -5,7 +5,7 @@ SHELL_FILES := gitx docs/gen-cli-reference test/helpers.bash $(wildcard test/stu
 export BATS_TEST_TIMEOUT ?= 60
 BATS_FILES := $(wildcard test/*.bats)
 
-.PHONY: all lint fmt docs test test-bash32 test-contract test-hm check
+.PHONY: all lint fmt docs changelog test test-bash32 test-contract test-hm check
 
 all: lint test
 
@@ -16,6 +16,10 @@ lint:
 # docs/cli.md is generated from gitx's help text.
 docs:
 	docs/gen-cli-reference
+
+# CHANGELOG.md is generated from the conventional commits (cliff.toml).
+changelog:
+	git-cliff --config cliff.toml --output CHANGELOG.md
 
 fmt:
 	shfmt -w $(SHELL_FILES) $(BATS_FILES)

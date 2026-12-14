@@ -213,10 +213,12 @@ let
   section =
     header: attrs:
     let
-      set = lib.filterAttrs (_: v: v != null) attrs;
+      set = lib.filterAttrs (_: v: v != null && v != [ ]) attrs;
+      # a list becomes one line per value (git config multi-values)
+      lines = k: v: lib.concatMapStrings (x: "\t${k} = ${render x}\n") (lib.toList v);
     in
     lib.optionalString (set != { }) (
-      "[${header}]\n" + lib.concatStrings (lib.mapAttrsToList (k: v: "\t${k} = ${render v}\n") set)
+      "[${header}]\n" + lib.concatStrings (lib.mapAttrsToList lines set)
     );
   sub = kind: name: "${kind} ${quote name}";
 
@@ -237,6 +239,7 @@ let
         defaultAccount = cfg.defaultAccount;
         credentialStore = cfg.credentialStore;
         helperFallback = cfg.helperFallback;
+        alias = cfg.aliases;
       })
     ]
     ++ lib.mapAttrsToList (n: h: section (sub "host" n) h) hostsWithDefaults
@@ -286,6 +289,15 @@ let
         if d == [ ] then null else lib.head d;
     }
   ) cfg.hosts;
+
+  # The package with the aliases linked in (when it supports that override).
+  finalPackage =
+    if cfg.aliases == [ ] then
+      cfg.package
+    else
+      cfg.package.override (old: {
+        aliases = (old.aliases or [ ]) ++ cfg.aliases;
+      });
 
   declarativeFile =
     pkgs.runCommand "gitx-declarative.config"
@@ -380,6 +392,17 @@ in
       description = "Directory rules: account, identity and SSH key for repositories under a path.";
     };
 
+    aliases = mkOption {
+      type = types.listOf gitxName;
+      default = [ ];
+      example = [ "gx" ];
+      description = ''
+        Extra command names for gitx. Each runs gitx (help and messages show the
+        name you typed) and gets shell completion. Avoid names other programs
+        use, such as gs (Ghostscript).
+      '';
+    };
+
     manageGit = mkOption {
       type = types.bool;
       default = false;
@@ -414,12 +437,16 @@ in
         message = "programs.gitx.rules: rule names must be unique (set name on rules with the same directory name).";
       }
       {
+        assertion = !(lib.elem "gitx" cfg.aliases);
+        message = "programs.gitx.aliases: \"gitx\" is the command itself.";
+      }
+      {
         assertion = !cfg.manageGit || config.programs.git.enable;
         message = "programs.gitx.manageGit needs programs.git.enable = true (or run `gitx git setup` instead).";
       }
     ];
 
-    home.packages = [ cfg.package ];
+    home.packages = [ finalPackage ];
 
     xdg.configFile."gitx/declarative.config".source = declarativeFile;
 
@@ -433,7 +460,7 @@ in
     home.activation.gitx = mkIf cfg.manageGit (
       lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         if ! XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} \
-          run ${lib.getExe cfg.package} --quiet --no-input git setup --files-only; then
+          run ${lib.getExe finalPackage} --quiet --no-input git setup --files-only; then
           warnEcho "gitx: could not update its git config; run: gitx doctor"
         fi
       ''

@@ -77,43 +77,45 @@ let
   };
   failedEvalChecks = lib.attrNames (lib.filterAttrs (_: ok: !ok) evalChecks);
 
-  sample =
-    (hmConfig {
-      mutable = false;
-      defaultAccount = "personal";
-      helperFallback = "before";
-      hosts.acme = {
-        provider = "gitlab";
-        webUrl = "https://gitlab.acme.example";
-        sshHost = "ssh.acme.example:2222";
+  sampleConfig = hmConfig {
+    mutable = false;
+    aliases = [ "gx" ];
+    defaultAccount = "personal";
+    helperFallback = "before";
+    hosts.acme = {
+      provider = "gitlab";
+      webUrl = "https://gitlab.acme.example";
+      sshHost = "ssh.acme.example:2222";
+    };
+    accounts = {
+      personal = (github "farid") // {
+        default = true;
+        identity = "personal";
       };
-      accounts = {
-        personal = (github "farid") // {
-          default = true;
-          identity = "personal";
-        };
-        company = {
-          host = "acme";
-          login = "fmiah";
-          tokenFile = "/run/secrets/gitlab-company";
-          sshKey = "~/.ssh/gitx_company";
-          default = true;
-        };
+      company = {
+        host = "acme";
+        login = "fmiah";
+        tokenFile = "/run/secrets/gitlab-company";
+        sshKey = "~/.ssh/gitx_company";
+        default = true;
       };
-      identities.personal = {
-        name = ''Farid "F" Miah'';
-        email = "farid@users.example";
-      };
-      rules = [
-        {
-          path = "~/Developer/Company";
-          account = "company";
-        }
-      ];
-    } { }).config.xdg.configFile."gitx/declarative.config".source;
+    };
+    identities.personal = {
+      name = ''Farid "F" Miah'';
+      email = "farid@users.example";
+    };
+    rules = [
+      {
+        path = "~/Developer/Company";
+        account = "company";
+      }
+    ];
+  } { };
+  sample = sampleConfig.config.xdg.configFile."gitx/declarative.config".source;
 
   expected = pkgs.writeText "expected-declarative.config" ''
     [gitx]
+    	alias = "gx"
     	defaultAccount = "personal"
     	helperFallback = "before"
     	mutable = false
@@ -159,6 +161,8 @@ assert lib.assertMsg (failedEvalChecks == [ ])
   "programs.gitx accepted configurations it must reject: ${lib.concatStringsSep ", " failedEvalChecks}";
 pkgs.runCommand "gitx-hm-module" { } ''
   diff -u ${expected} ${sample}
+  # aliases are installed with the package and run gitx under their name
+  ${sampleConfig.config.home.path}/bin/gx help | grep -F "Usage: gx [flags]"
   grep -q "rule 'x' refers to unknown account 'nobody'" ${invalid}/testBuildFailure.log
   touch $out
 ''

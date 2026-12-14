@@ -19,13 +19,20 @@
   # providers you use, and you probably manage them yourself already.
   withGh ? false,
   withGlab ? false,
+  # Extra command names, e.g. [ "gx" ]: each runs gitx and has completion.
+  aliases ? [ ],
 }:
+
+assert lib.assertMsg (lib.all (
+  a: builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" a != null && a != "gitx"
+) aliases) "gitx: aliases must be command names (letters, digits, . _ -), not \"gitx\"";
 
 let
   versionLine = lib.findFirst (
     line: lib.hasPrefix "GITX_VERSION=" line
   ) (throw "GITX_VERSION not found in gitx") (lib.splitString "\n" (builtins.readFile ../gitx));
   version = lib.removeSuffix "\"" (lib.removePrefix "GITX_VERSION=\"" versionLine);
+  nameFlags = lib.concatMapStringsSep " " (a: "--name ${lib.escapeShellArg a}") aliases;
 
   runtimeDeps = [
     coreutils
@@ -67,8 +74,13 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     install -Dm755 gitx $out/bin/gitx
     installShellCompletion --cmd gitx \
-      --bash <(bash gitx completion bash) \
-      --zsh <(bash gitx completion zsh)
+      --bash <(bash gitx completion bash ${nameFlags}) \
+      --zsh <(bash gitx completion zsh ${nameFlags})
+    ${lib.concatMapStrings (a: ''
+      ln -s gitx $out/bin/${a}
+      # bash-completion loads completions by command name
+      installShellCompletion --cmd ${a} --bash <(bash gitx completion bash ${nameFlags})
+    '') aliases}
     install -Dm644 LICENSE $out/share/licenses/gitx/LICENSE
     runHook postInstall
   '';
@@ -77,13 +89,19 @@ stdenvNoCC.mkDerivation {
   # shebang. --prefix keeps gitx's own tool versions first; the user's gh/glab
   # are still found on their PATH.
   postFixup = ''
-    wrapProgram $out/bin/gitx --prefix PATH : ${lib.makeBinPath runtimeDeps}
+    # A bash script's $0 is its own path, so the wrapper passes on the name
+    # it was started as (gitx or an alias); gitx unsets it right away.
+    wrapProgram $out/bin/gitx --prefix PATH : ${lib.makeBinPath runtimeDeps} \
+      --run 'export GITX_ARGV0="$0"'
   '';
 
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
     $out/bin/gitx version | grep -F "gitx ${version}"
+    ${lib.concatMapStrings (a: ''
+      $out/bin/${a} help | grep -F "Usage: ${a} [flags]"
+    '') aliases}
     runHook postInstallCheck
   '';
 

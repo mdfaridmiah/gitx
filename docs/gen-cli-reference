@@ -35,6 +35,7 @@ MD
   section "gitx gh, glab, bb, exec" exec
   section "gitx config" config
   section "gitx doctor" doctor
+  section "gitx alias" alias
   section "gitx completion" completion
   section "gitx version" version
   cat <<'MD'

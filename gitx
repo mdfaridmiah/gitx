@@ -51,6 +51,13 @@ OPT_YES=0
 # Scratch return register for functions that avoid subshells.
 REPLY=""
 
+# The name gitx was started as (an alias such as "gx" when run through one).
+# Help, hints and messages show it; anything that names the program itself
+# (git's "!gitx credential", ~/.config/gitx, gitx.* keys) stays "gitx".
+GITX_PROG="gitx"
+# Commands whose name follows the program name in user-facing text.
+GITX_SUBCOMMANDS="account|auth|host|provider|project|identity|ssh|git|gh|glab|bb|exec|config|doctor|completion|version|help|alias"
+
 ###############################################################################
 # util_
 ###############################################################################
@@ -172,6 +179,27 @@ util_in_nix_store() {
   fi
   phys=$(util_physical_dir "${store}" || true)
   [[ -n ${phys} && ${phys} != "${store}" ]] && util_path_within "$1" "${phys}"
+}
+
+# Rewrite "gitx <command>" in user-facing text (stdin) to the invoked name.
+# Never touches "!gitx credential", paths or config keys.
+out_prog() {
+  if [[ ${GITX_PROG} == gitx ]]; then
+    cat
+    return 0
+  fi
+  sed -E \
+    -e "s/(^|[^!./A-Za-z0-9_-])gitx( +)(${GITX_SUBCOMMANDS})([^A-Za-z0-9_-]|\$)/\1${GITX_PROG}\2\3\4/g" \
+    -e "s/(^|[^!./A-Za-z0-9_-])gitx( +)([-[<])/\1${GITX_PROG}\2\3/g"
+}
+
+# Same, for one string -> REPLY.
+out_prog_text() {
+  if [[ ${GITX_PROG} == gitx ]]; then
+    REPLY=$1
+    return 0
+  fi
+  REPLY=$(printf '%s\n' "$1" | out_prog)
 }
 
 util_valid_name() {
@@ -307,13 +335,15 @@ log__emit() {
   # $1 = label ("" for none), $2 = color code, $3 = message
   local label=$1 color=$2 msg on="" off=""
   msg=$(log_scrub "$3")
+  out_prog_text "${msg}"
+  msg=${REPLY}
   if [[ -n ${label} ]] && on=$(log__color "${color}"); then
     off=$'\033[0m'
   fi
   if [[ -n ${label} ]]; then
-    printf 'gitx: %s%s:%s %s\n' "${on}" "${label}" "${off}" "${msg}" >&2
+    printf '%s: %s%s:%s %s\n' "${GITX_PROG}" "${on}" "${label}" "${off}" "${msg}" >&2
   else
-    printf 'gitx: %s\n' "${msg}" >&2
+    printf '%s: %s\n' "${GITX_PROG}" "${msg}" >&2
   fi
 }
 
@@ -364,9 +394,13 @@ err_report() {
     extra='{}'
   fi
   msg=$(log_scrub "$2")
+  out_prog_text "${msg}"
+  msg=${REPLY}
   hint=""
   if [[ -n ${3:-} ]]; then
     hint=$(log_scrub "$3")
+    out_prog_text "${hint}"
+    hint=${REPLY}
   fi
   if [[ ${OPT_JSON} == 1 ]] && util_has_cmd jq; then
     jq -cn \
@@ -383,7 +417,7 @@ err_report() {
   if on=$(log__color 31); then
     off=$'\033[0m'
   fi
-  printf 'gitx: %serror:%s %s\n' "${on}" "${off}" "${msg}" >&2
+  printf '%s: %serror:%s %s\n' "${GITX_PROG}" "${on}" "${off}" "${msg}" >&2
   if [[ -n ${hint} ]]; then
     printf '  hint: %s\n' "${hint}" >&2
   fi
@@ -536,7 +570,7 @@ CFG_SRCS=()
 CFG_ERRORS=()
 
 # Known keys per section (git lowercases section and variable names).
-CFG_KEYS_GITX=" schemaversion defaultaccount credentialstore helperfallback mutable "
+CFG_KEYS_GITX=" schemaversion defaultaccount credentialstore helperfallback mutable alias "
 CFG_KEYS_HOST=" provider weburl apiurl sshhost defaultaccount "
 CFG_KEYS_ACCOUNT=" id host login userid email credential tokenfile identity sshkey "
 CFG_KEYS_IDENTITY=" name email signingkey signingformat "
@@ -849,6 +883,16 @@ cfg_validate() {
       *) cfg__error "gitx.helperFallback must be 'after', 'before' or 'off', got '${REPLY}'" ;;
     esac
   fi
+  local alias_seen=$'\n'
+  while IFS= read -r value; do
+    [[ -n ${value} ]] || continue
+    if ! util_valid_name "${value}" || [[ ${value} == gitx ]]; then
+      cfg__error "gitx.alias '${value}' is not a valid command name (letters, digits, . _ -; not 'gitx')"
+    elif util_line_in "${value}" "${alias_seen}"; then
+      cfg__error "gitx.alias '${value}' is defined more than once"
+    fi
+    alias_seen+="${value}"$'\n'
+  done < <(cfg_get_all gitx.alias)
   if cfg_lookup gitx.mutable; then
     local rc=0
     util_bool "${REPLY}" || rc=$?
@@ -2552,7 +2596,7 @@ cred__match_host() {
       return 0
     fi
   done < <(account_list)
-  log_debug "no gitx account for ${want}"
+  log_debug "no account in gitx for ${want}"
   return 1
 }
 
@@ -2597,7 +2641,7 @@ cred__pick_account() {
       fi
     done < <(account_list)
     if ((count != 1)); then
-      log_debug "no single gitx account with login '${CRED_USERNAME}' on ${CRED_HOST_ID}; not answering"
+      log_debug "no single account in gitx with login '${CRED_USERNAME}' on ${CRED_HOST_ID}; not answering"
       return 1
     fi
     CRED_ALIAS=${match}
@@ -3855,7 +3899,8 @@ out_done() {
   if [[ ${OPT_JSON} == 1 ]]; then
     printf '%s\n' "$2"
   elif [[ ${OPT_QUIET} != 1 ]]; then
-    printf '%s\n' "$1"
+    out_prog_text "$1"
+    printf '%s\n' "${REPLY}"
   fi
 }
 
@@ -5863,7 +5908,8 @@ cmd_git_setup() {
       printf '%s is up to date.\n' "$(util_tilde "$(gitcfg_dir)/gitconfig")"
     fi
     if [[ -z $(gitcfg_credential_urls) ]]; then
-      printf 'No accounts yet, so no credential helper entries. Add one with: gitx account add\n'
+      out_prog_text "No accounts yet, so no credential helper entries. Add one with: gitx account add"
+      printf '%s\n' "${REPLY}"
     fi
     if ((include_ok)); then
       printf 'Your git config already includes it.\n'
@@ -6311,7 +6357,7 @@ doc_git() {
       doc_add git fail "credential helper" "git does not ask gitx for $(util_join_lines "${missing}")" \
         "a later 'helper =' in your git config resets it; see: gitx git status"
     else
-      doc_add git ok "credential helper" "git asks gitx first for every gitx host"
+      doc_add git ok "credential helper" "git asks gitx first for every host that has an account"
     fi
   fi
   path_gitx=$(command -v gitx 2>/dev/null || true)
@@ -6335,6 +6381,26 @@ doc_git() {
     fi
   fi
   doc__store_paths
+  doc__aliases
+}
+
+# Each alias must run gitx, not another program, and be on PATH.
+doc__aliases() {
+  local name
+  while IFS= read -r name; do
+    [[ -n ${name} ]] || continue
+    alias__state "${name}"
+    case ${REPLY} in
+      ok) doc_add git ok "alias ${name}" "$(util_tilde "$(command -v "${name}")")" ;;
+      missing)
+        doc_add git warn "alias ${name}" "not on PATH" "gitx alias remove ${name}, then gitx alias add ${name}"
+        ;;
+      *)
+        doc_add git fail "alias ${name}" "runs another program: ${REPLY#other:}" \
+          "remove one of them, or pick another name (gitx alias remove ${name})"
+        ;;
+    esac
+  done < <(alias_names)
 }
 
 doc_ssh() {
@@ -6453,12 +6519,231 @@ cmd_doctor() {
   fi
 }
 
+# --- gitx alias: extra command names such as "gx" -------------------------------
+
+cmd_alias() {
+  local sub=${1:-}
+  if (($# > 0)); then
+    shift
+  fi
+  case ${sub} in
+    add) cmd_alias_add "$@" ;;
+    list | ls) cmd_alias_list "$@" ;;
+    remove | rm) cmd_alias_remove "$@" ;;
+    "" | help) cli_help alias ;;
+    *) die "${EX_USAGE}" "unknown alias command '${sub}'" "run: gitx help alias" ;;
+  esac
+}
+
+# Configured alias names (both layers, first-seen order).
+alias_names() {
+  local name seen=$'\n'
+  while IFS= read -r name; do
+    if [[ -n ${name} ]] && ! util_line_in "${name}" "${seen}"; then
+      seen+="${name}"$'\n'
+      printf '%s\n' "${name}"
+    fi
+  done < <(cfg_get_all gitx.alias)
+}
+
+# Source layer of an alias (REPLY = nix|user).
+alias__source() {
+  local i n=${#CFG_KEYS[@]}
+  REPLY=""
+  for ((i = 0; i < n; i++)); do
+    if [[ ${CFG_KEYS[i]} == gitx.alias && ${CFG_VALS[i]} == "$1" ]]; then
+      REPLY=${CFG_SRCS[i]}
+    fi
+  done
+}
+
+# State of an alias on PATH (REPLY): ok, missing, or other:<path>.
+alias__state() {
+  local path
+  path=$(command -v "$1" 2>/dev/null || true)
+  if [[ -z ${path} || ${path} != /* ]]; then
+    REPLY="missing"
+  elif doc__is_gitx "${path}"; then
+    REPLY="ok"
+  else
+    REPLY="other:${path}"
+  fi
+}
+
+# The gitx an alias links to: the one on PATH, by its stable path (e.g.
+# ~/.nix-profile/bin/gitx), never a Nix store path.
+alias__target() {
+  local target
+  target=$(command -v gitx 2>/dev/null || true)
+  if [[ -z ${target} ]]; then
+    die "${EX_NOTFOUND}" "gitx is not on PATH, so an alias would have nothing to run" \
+      "install gitx on PATH first (see: gitx doctor)"
+  fi
+  if ! doc__is_gitx "${target}"; then
+    die "${EX_ERROR}" "the gitx on PATH (${target}) is a different program"
+  fi
+  if util_in_nix_store "${target}"; then
+    die "${EX_USAGE}" "gitx is on PATH from the Nix store (${target}); a link to it breaks after an upgrade" \
+      "install gitx into a profile (nix profile install), or use programs.gitx.aliases with Home Manager"
+  fi
+  printf '%s\n' "${target}"
+}
+
+cmd_alias_add() {
+  local name="" dir="" force=0 target link existing
+  while (($# > 0)); do
+    case $1 in
+      --dir) cli_value "$1" $# "${2:-}" && dir=$2 && shift ;;
+      --dir=*) dir=${1#*=} ;;
+      --force) force=1 ;;
+      -*) die "${EX_USAGE}" "unknown flag '$1' for alias add" "run: gitx help alias" ;;
+      *)
+        if [[ -n ${name} ]]; then
+          die "${EX_USAGE}" "unexpected argument '$1'"
+        fi
+        name=$1
+        ;;
+    esac
+    shift
+  done
+  if [[ -z ${name} ]]; then
+    die "${EX_USAGE}" "usage: gitx alias add <name> [--dir <dir>] [--force]"
+  fi
+  cfg_ready
+  cfg_require_mutable
+  if ! util_valid_name "${name}" || [[ ${name} == gitx ]]; then
+    die "${EX_USAGE}" "invalid alias '${name}' (letters, digits, . _ -; not 'gitx')"
+  fi
+  if util_line_in "${name}" "$(alias_names)"; then
+    die "${EX_USAGE}" "alias '${name}' already exists" "see: gitx alias list"
+  fi
+  case $(type -t "${name}" 2>/dev/null || true) in
+    builtin | keyword)
+      die "${EX_USAGE}" "'${name}' is a shell builtin; an alias with that name would never run"
+      ;;
+    *) ;;
+  esac
+  existing=$(command -v "${name}" 2>/dev/null || true)
+  if [[ -n ${existing} ]] && ! doc__is_gitx "${existing}" && ((force == 0)); then
+    die "${EX_USAGE}" "'${name}' is already a command (${existing}); an alias would hide it or be hidden by it" \
+      "pick another name, or pass --force"
+  fi
+  target=$(alias__target) || exit $?
+  dir=$(util_expand_home "${dir:-${HOME}/.local/bin}")
+  link="${dir%/}/${name}"
+  if [[ -e ${link} || -L ${link} ]]; then
+    if [[ ! -L ${link} || $(readlink -- "${link}") != "${target}" ]]; then
+      die "${EX_USAGE}" "$(util_tilde "${link}") already exists; gitx never overwrites files" "remove it, or pass --dir"
+    fi
+  else
+    mkdir -p -- "${dir}"
+    ln -s -- "${target}" "${link}"
+  fi
+  cfg_ensure_file
+  git config --file "${GITX_CFG_FILE}" --add gitx.alias "${name}"
+  cfg_invalidate
+  cfg_ready
+  case ":${PATH}:" in
+    *":${dir%/}:"*) ;;
+    *) log_warn "$(util_tilde "${dir}") is not on your PATH; add it so '${name}' is found" ;;
+  esac
+  out_done "added alias '${name}' ($(util_tilde "${link}") -> $(util_tilde "${target}")); reload completion: eval \"\$(gitx completion bash)\" or zsh" \
+    "$(jq -cn --arg name "${name}" --arg link "${link}" --arg target "${target}" '{added: {alias: $name, link: $link, target: $target}}')"
+}
+
+cmd_alias_list() {
+  local name rows=$'ALIAS\tSTATUS\tSOURCE\n' json="[]" n=0 status
+  cli_no_args "alias list" "$@"
+  cfg_ready
+  while IFS= read -r name; do
+    [[ -n ${name} ]] || continue
+    alias__source "${name}"
+    local src=${REPLY}
+    alias__state "${name}"
+    case ${REPLY} in
+      ok) status="ok ($(util_tilde "$(command -v "${name}")"))" ;;
+      missing) status="not on PATH" ;;
+      *) status="runs another program (${REPLY#other:})" ;;
+    esac
+    n=$((n + 1))
+    rows+="${name}"$'\t'"${status}"$'\t'"${src}"$'\n'
+    json=$(jq -c --arg name "${name}" --arg state "${REPLY%%:*}" --arg source "${src}" \
+      '. + [{alias: $name, state: $state, source: $source}]' <<<"${json}")
+  done < <(alias_names)
+  if [[ ${OPT_JSON} == 1 ]]; then
+    printf '%s\n' "${json}" | jq .
+  elif [[ ${OPT_QUIET} == 1 ]]; then
+    alias_names
+  elif ((n == 0)); then
+    log_info "no aliases yet (add one with: gitx alias add gx)"
+  else
+    printf '%s' "${rows}" | out_table
+  fi
+}
+
+cmd_alias_remove() {
+  local name=${1:-} candidate removed="" shown=""
+  if (($# != 1)); then
+    die "${EX_USAGE}" "usage: gitx alias remove <name>"
+  fi
+  cfg_ready
+  cfg_require_mutable
+  if ! util_line_in "${name}" "$(alias_names)"; then
+    die "${EX_NOTFOUND}" "alias '${name}' not found" "see: gitx alias list"
+  fi
+  alias__source "${name}"
+  if [[ ${REPLY} == nix ]]; then
+    die "${EX_CONFIG}" "alias '${name}' is defined in your Nix configuration" \
+      "remove it from programs.gitx.aliases and switch"
+  fi
+  # remove our links only: symlinks named <name> that run gitx
+  for candidate in "${HOME}/.local/bin/${name}" "$(command -v "${name}" 2>/dev/null || true)"; do
+    if [[ -n ${candidate} && -L ${candidate} ]] && doc__is_gitx "${candidate}" \
+      && ! util_line_in "${candidate}" "${removed}"; then
+      rm -f -- "${candidate}"
+      removed+="${candidate}"$'\n'
+      shown+="${shown:+, }$(util_tilde "${candidate}")"
+    fi
+  done
+  git config --file "${GITX_CFG_FILE}" --fixed-value --unset-all gitx.alias "${name}" || true
+  cfg_invalidate
+  cfg_ready
+  out_done "removed alias '${name}'${shown:+ (deleted ${shown})}" \
+    "$(jq -cn --arg name "${name}" '{removed: {alias: $name}}')"
+}
+
+# gitx completion <bash|zsh> [--name <name>]...: the script registers gitx,
+# the configured aliases, the name gitx was started as, and every --name.
 cmd_completion() {
-  case ${1:-} in
-    bash) completion_bash ;;
-    zsh) completion_zsh ;;
-    "") die "${EX_USAGE}" "usage: gitx completion <bash|zsh>" ;;
-    *) die "${EX_UNSUPPORTED}" "no completion for shell '$1' (supported: bash, zsh)" ;;
+  local shell="" names=$'gitx\n' name
+  while (($# > 0)); do
+    case $1 in
+      --name) cli_value "$1" $# "${2:-}" && names+="$2"$'\n' && shift ;;
+      --name=*) names+="${1#*=}"$'\n' ;;
+      -*) die "${EX_USAGE}" "unknown flag '$1' for completion" ;;
+      *)
+        if [[ -n ${shell} ]]; then
+          die "${EX_USAGE}" "unexpected argument '$1'"
+        fi
+        shell=$1
+        ;;
+    esac
+    shift
+  done
+  names+="${GITX_PROG}"$'\n'
+  # aliases from the configuration (a broken configuration only drops them)
+  names+="$( (cfg_load && alias_names) 2>/dev/null || true)"$'\n'
+  REPLY=""
+  while IFS= read -r name; do
+    if [[ -n ${name} ]] && util_valid_name "${name}" && [[ " ${REPLY} " != *" ${name} "* ]]; then
+      REPLY+="${REPLY:+ }${name}"
+    fi
+  done <<<"${names}"
+  case ${shell} in
+    bash) completion_bash "${REPLY}" ;;
+    zsh) completion_zsh "${REPLY}" ;;
+    "") die "${EX_USAGE}" "usage: gitx completion <bash|zsh> [--name <name>]..." ;;
+    *) die "${EX_UNSUPPORTED}" "no completion for shell '${shell}' (supported: bash, zsh)" ;;
   esac
 }
 
@@ -6487,7 +6772,7 @@ _gitx() {
     return
   fi
   case $cmd in
-    "") COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh glab bb exec git config doctor completion help version" -- "$cur")) ;;
+    "") COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh glab bb exec git config doctor alias completion help version" -- "$cur")) ;;
     account)
       if [[ $prev == account ]]; then
         COMPREPLY=($(compgen -W "add list show current use rename remove" -- "$cur"))
@@ -6528,18 +6813,19 @@ _gitx() {
       fi
       ;;
     git) [[ $prev == git ]] && COMPREPLY=($(compgen -W "setup status rollback" -- "$cur")) ;;
+    alias) [[ $prev == alias ]] && COMPREPLY=($(compgen -W "add list remove" -- "$cur")) ;;
     config) [[ $prev == config ]] && COMPREPLY=($(compgen -W "path show validate edit" -- "$cur")) ;;
     completion) [[ $prev == completion ]] && COMPREPLY=($(compgen -W "bash zsh" -- "$cur")) ;;
-    help) COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh exec git config doctor completion version" -- "$cur")) ;;
+    help) COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh exec git config doctor alias completion version" -- "$cur")) ;;
   esac
 }
-complete -F _gitx gitx
 EOF
+  printf 'complete -F _gitx %s\n' "$1"
 }
 
 completion_zsh() {
+  printf '#compdef %s\n' "$1"
   cat <<'EOF'
-#compdef gitx
 # zsh completion for gitx
 
 _gitx_accounts() {
@@ -6566,6 +6852,7 @@ _gitx() {
     'git:wire git to gitx (credential helper, per-directory identity)'
     'config:inspect, validate and edit configuration'
     'doctor:check dependencies, credentials, git wiring and SSH keys'
+    'alias:extra command names for gitx, e.g. gx'
     'completion:print shell completion script'
     'help:show help for a command'
     'version:show version'
@@ -6620,20 +6907,18 @@ _gitx() {
           fi
           ;;
         git) (( CURRENT == 2 )) && _values 'git command' setup status rollback ;;
+        alias) (( CURRENT == 2 )) && _values 'alias command' add list remove ;;
         config) (( CURRENT == 2 )) && _values 'config command' path show validate edit ;;
         completion) (( CURRENT == 2 )) && _values 'shell' bash zsh ;;
-        help) (( CURRENT == 2 )) && _values 'command' account auth host provider project identity ssh gh exec git config doctor completion version ;;
+        help) (( CURRENT == 2 )) && _values 'command' account auth host provider project identity ssh gh exec git config doctor alias completion version ;;
       esac
       ;;
   esac
 }
 
-if [[ $zsh_eval_context[-1] == loadautofunc ]]; then
-  _gitx "$@"
-else
-  compdef _gitx gitx
-fi
 EOF
+  # shellcheck disable=SC2016 # zsh code, expanded by zsh
+  printf 'if [[ $zsh_eval_context[-1] == loadautofunc ]]; then\n  _gitx "$@"\nelse\n  compdef _gitx %s\nfi\n' "$1"
 }
 
 ###############################################################################
@@ -6715,6 +7000,10 @@ cli_no_args() {
 }
 
 cli_help() {
+  cli__help_text "$@" | out_prog
+}
+
+cli__help_text() {
   case ${1:-} in
     account)
       cat <<'EOF'
@@ -6881,10 +7170,10 @@ Commands:
   setup --files-only    Only (re)write gitx's own generated files; never the
                         user's git config (Home Manager's manageGit uses this)
   status                What is wired: the include, the credential helpers git
-                        asks for each gitx host, and the directory rules
+                        asks for each host with accounts, and the directory rules
   rollback [--dry-run]  Remove the include block and gitx's managed git config
 
-For every host with a gitx account, git asks 'gitx credential' for HTTPS
+For every host that has an account in gitx, git asks 'gitx credential' for HTTPS
 credentials. gitx answers with the account that applies to the repository
 (see 'gitx account current'), or with nothing when it cannot be sure.
 
@@ -6915,10 +7204,33 @@ Usage: gitx completion <bash|zsh>
 
   bash:  eval "$(gitx completion bash)"   (in ~/.bashrc; works with bash 3.2)
   zsh:   eval "$(gitx completion zsh)"    (in ~/.zshrc, or save it as _gitx in $fpath)
+
+The script completes gitx and its aliases (gitx alias list); --name <name>
+adds more names.
 EOF
       ;;
     version)
       printf 'Usage: gitx version\n\nShow the gitx version.\n'
+      ;;
+    alias)
+      cat <<'EOF'
+Usage: gitx alias <command>
+
+Extra names for gitx, e.g. gx. An alias runs gitx itself: help, hints and
+messages show the name you typed; git keeps running 'gitx credential'.
+
+Commands:
+  add <name> [--dir <dir>] [--force]
+                Link <dir>/<name> (default ~/.local/bin) to the gitx on your
+                PATH. Refuses a name another command already has (gs is
+                Ghostscript) unless --force; never overwrites a file
+  list          Aliases and whether they run gitx
+  remove <name> Remove the alias and its link
+
+With Nix: programs.gitx.aliases = [ "gx" ]; (Home Manager), or
+gitx.override { aliases = [ "gx" ]; } for the package. Shell completion covers
+every alias: reload it after adding one.
+EOF
       ;;
     doctor)
       cat <<'EOF'
@@ -6953,6 +7265,7 @@ Commands:
   git          Wire git to gitx: credential helper, per-directory identity
   config       Inspect, validate and edit configuration
   doctor       Check dependencies, credentials, git wiring and SSH keys
+  alias        Extra command names for gitx, e.g. gx
   completion   Print a shell completion script (bash, zsh)
   version      Show the version
   help         Show help for a command
@@ -6988,6 +7301,34 @@ cli_dispatch() {
     esac
     return 0
   fi
+  if [[ ${GITX_PROG} != gitx ]] && cli__own_output "${cmd}" "${rest[0]:-}"; then
+    # Started as an alias: show its name in what gitx prints. Only for
+    # commands whose stdout is gitx's own (no passthrough, protocol,
+    # completion script or interactive child program).
+    cli__command "${cmd}" ${rest[@]+"${rest[@]}"} | out_prog
+    return 0
+  fi
+  cli__command "${cmd}" ${rest[@]+"${rest[@]}"}
+}
+
+# True when a command's stdout is only gitx's own text.
+cli__own_output() {
+  case $1:${2:-} in
+    gh:* | glab:* | bb:* | exec:* | credential:* | completion:*) return 1 ;;
+    account:add | auth:login | config:edit | ssh:keygen) return 1 ;;
+    # previews of file content must show exactly what gets written
+    git:setup) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+cli__command() {
+  local cmd=$1
+  local -a rest=()
+  shift
+  if (($# > 0)); then
+    rest=("$@")
+  fi
   case ${cmd} in
     "") cli_help "" ;;
     help) cli_help "${rest[0]:-}" ;;
@@ -7008,6 +7349,7 @@ cli_dispatch() {
     git) cmd_git ${rest[@]+"${rest[@]}"} ;;
     credential) cmd_credential ${rest[@]+"${rest[@]}"} ;;
     completion) cmd_completion ${rest[@]+"${rest[@]}"} ;;
+    alias) cmd_alias ${rest[@]+"${rest[@]}"} ;;
     *) die "${EX_USAGE}" "unknown command '${cmd}'" "run: gitx help" ;;
   esac
 }
@@ -7018,6 +7360,13 @@ main() {
   trap run_cleanup EXIT
   if [[ -n ${GITX_DEBUG:-} ]] && util_bool "${GITX_DEBUG}"; then
     OPT_DEBUG=1
+  fi
+  # The name gitx was started as. The Nix wrapper passes it in GITX_ARGV0
+  # (a wrapped bash script's own $0 is its file); never pass it on.
+  GITX_PROG=$(basename -- "${GITX_ARGV0:-$0}")
+  unset GITX_ARGV0
+  if ! util_valid_name "${GITX_PROG}"; then
+    GITX_PROG="gitx"
   fi
   cfg_init_paths
   cli_parse_args "$@"

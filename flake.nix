@@ -72,6 +72,7 @@
             bashInteractive
             bats
             curl
+            git-cliff
             python3
             shellcheck
             shfmt

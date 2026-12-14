@@ -74,6 +74,7 @@ each entry with its source (`nix` or `user`).
 | `credentialStore` | `keyring`, `file` | `keyring` | Where gitx stores the tokens it keeps. `file` is a plaintext store for machines without a keyring. |
 | `helperFallback` | `after`, `before`, `off` | `after` | When gitx runs your other git credential helpers for gitx hosts: when gitx has no answer, before gitx, or never. |
 | `mutable` | boolean | `true` | `false`: gitx commands never write configuration. |
+| `alias` | command name, repeatable | none | Extra names for gitx, e.g. `gx` (`gitx alias add`). Each runs gitx and shows its own name in help and messages. |
 
 ### `[host "<id>"]`
 
@@ -178,6 +179,7 @@ never uses the global default and answers nothing when unsure.
 |---|---|---|
 | `enable` | bool | Installs `package`. |
 | `package` | package | Default: this flake's gitx. |
+| `aliases` | list of names | Extra command names, e.g. `[ "gx" ]`: linked into the package, with completion. Avoid names other programs use (`gs` is Ghostscript). |
 | `manageGit` | bool | Adds `programs.git.includes` for gitx's generated git config and regenerates it on every switch (`gitx git setup --files-only`). Needs `programs.git.enable`. |
 | `mutable` | bool | `true` (default) keeps gitx commands working next to the Nix layer. |
 | `defaultAccount`, `credentialStore`, `helperFallback` | | As in `[gitx]`. |
