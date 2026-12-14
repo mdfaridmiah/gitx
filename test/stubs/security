@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Fake macOS `security` for tests: items are files under $STUB_STATE/keychain.
+# Every argv is logged so tests can assert that secrets never appear there.
+set -euo pipefail
+dir="${STUB_STATE:?}/keychain"
+mkdir -p "${dir}"
+printf '%s\n' "$*" >>"${STUB_STATE}/security.argv"
+
+handle() {
+  local cmd=$1 service="" account="" hex="" file
+  shift
+  while (($# > 0)); do
+    case $1 in
+      -s) service=$2 && shift 2 ;;
+      -a) account=$2 && shift 2 ;;
+      -l) shift 2 ;;
+      -X) hex=$2 && shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  file="${dir}/${service}.${account}"
+  case ${cmd} in
+    add-generic-password)
+      # shellcheck disable=SC2059 # the format is built from validated hex
+      printf "$(printf '%s' "${hex}" | sed 's/../\\x&/g')" >"${file}"
+      ;;
+    find-generic-password)
+      [[ -f ${file} ]] || exit 44
+      cat "${file}"
+      printf '\n'
+      ;;
+    delete-generic-password)
+      [[ -f ${file} ]] || exit 44
+      rm -f "${file}"
+      ;;
+    *) exit 1 ;;
+  esac
+}
+
+if [[ ${1:-} == -i ]]; then
+  while IFS= read -r line; do
+    read -r -a args <<<"${line}"
+    handle "${args[@]}"
+  done
+else
+  handle "$@"
+fi

@@ -1,0 +1,10 @@
+# Strictest practical level: every optional check is enabled, except:
+#   SC2250  style only: braces around every variable reference
+#   SC2310  flags functions used as conditions (`if f; then`), the core bash
+#           idiom for predicates; errexit behaviour there is intended
+#   SC2312  flags $(...) used as an argument; return values that matter are
+#           checked explicitly instead
+enable=all
+disable=SC2250,SC2310,SC2312
+external-sources=true
+shell=bash

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Fake Atlassian TWG CLI for tests (identity from $STUB_STATE/tokens).
+set -euo pipefail
+# shellcheck source=test/stubs/_tokens.bash
+source "$(dirname "$0")/_tokens.bash"
+printf '%s\n' "$*" >>"${STUB_STATE:?}/twg.argv"
+who="none"
+if stub_lookup "${TWG_BBC_TOKEN:-}"; then who=${LOGIN}; fi
+printf 'twg-stub email=%s user=%s args=%s\n' "${TWG_USER:-}" "${who}" "$*"

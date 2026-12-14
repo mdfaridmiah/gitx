@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Fake GitLab CLI for tests (identity from $STUB_STATE/tokens, see _tokens.bash).
+set -euo pipefail
+# shellcheck source=test/stubs/_tokens.bash
+source "$(dirname "$0")/_tokens.bash"
+printf '%s\n' "$*" >>"${STUB_STATE:?}/glab.argv"
+
+case "${1:-} ${2:-}" in
+  "--version ") printf 'glab 1.50.0 (stub)\n' ;;
+  "api user")
+    stub_lookup "${GITLAB_TOKEN:-}" || {
+      echo "glab: 401 Unauthorized (HTTP 401)" >&2
+      exit 1
+    }
+    printf '{"username": "%s", "id": %s, "name": "%s"}' "${LOGIN}" "${ID}" "${LOGIN}"
+    ;;
+  "api personal_access_tokens/self")
+    stub_lookup "${GITLAB_TOKEN:-}" || {
+      echo "glab: 401 Unauthorized (HTTP 401)" >&2
+      exit 1
+    }
+    IFS=, read -r -a scope_list <<<"${SCOPES}"
+    scopes=$(printf '"%s",' "${scope_list[@]}")
+    expires="null"
+    [[ ${EXPIRES} == - ]] || expires="\"${EXPIRES}\""
+    printf '{"scopes": [%s], "expires_at": %s}' "${scopes%,}" "${expires}"
+    ;;
+  "ssh-key add")
+    stub_lookup "${GITLAB_TOKEN:-}" || {
+      echo "glab: 401 Unauthorized (HTTP 401)" >&2
+      exit 1
+    }
+    read -r type b64 _ <"$3"
+    printf '%s %s %s %s\n' "${LOGIN}" "${GITLAB_HOST:-gitlab.com}" "${type}" "${b64}" >>"${STUB_STATE}/ssh-keys"
+    ;;
+  "config get")
+    host=""
+    while (($# > 0)); do
+      [[ $1 == --host ]] && host=$2
+      shift
+    done
+    cat "${STUB_STATE}/glab/${host}" 2>/dev/null || true
+    ;;
+  *)
+    who="none"
+    if stub_lookup "${GITLAB_TOKEN:-}"; then who=${LOGIN}; fi
+    printf 'glab-stub host=%s user=%s args=%s\n' "${GITLAB_HOST:-}" "${who}" "$*"
+    ;;
+esac

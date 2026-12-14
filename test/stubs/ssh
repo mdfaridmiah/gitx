@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Fake `ssh -T git@<host>` for tests, standing in for GitHub, GitLab and
+# Bitbucket. A key is accepted when its public key is registered in
+# $STUB_STATE/ssh-keys as "<login> <host> <type> <base64>" (the gh and glab
+# stubs' `ssh-key add` register keys there). Greetings follow each provider.
+set -euo pipefail
+printf '%s\n' "$*" >>"${STUB_STATE:?}/ssh.argv"
+key="" target=""
+while (($# > 0)); do
+  case $1 in
+    -i | -o | -p)
+      [[ $1 == -i ]] && key=$2
+      shift 2
+      ;;
+    -*) shift ;;
+    *)
+      target=$1
+      shift
+      ;;
+  esac
+done
+host=${target#*@}
+pub=""
+if [[ -n ${key} && -f ${key}.pub ]]; then
+  read -r type b64 _ <"${key}.pub"
+  pub="${type} ${b64}"
+fi
+login=""
+if [[ -n ${pub} && -f ${STUB_STATE}/ssh-keys ]]; then
+  while read -r l h t k; do
+    if [[ ${h} == "${host}" && "${t} ${k}" == "${pub}" ]]; then
+      login=${l}
+    fi
+  done <"${STUB_STATE}/ssh-keys"
+fi
+if [[ -z ${login} ]]; then
+  echo "git@${host}: Permission denied (publickey)." >&2
+  exit 255
+fi
+case ${host} in
+  *github*)
+    echo "Hi ${login}! You've successfully authenticated, but GitHub does not provide shell access." >&2
+    exit 1
+    ;;
+  *gitlab*) echo "Welcome to GitLab, @${login}!" ;;
+  *) printf 'authenticated via ssh key.\n\nYou can use git to connect to Bitbucket. Shell access is disabled.\n' ;;
+esac

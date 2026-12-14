@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Fake GitHub CLI for tests.
+#   gh's own logins: $STUB_STATE/gh/<host>/<user> (token), .../.active (user)
+#   API identity:    $STUB_STATE/tokens (see _tokens.bash)
+# Every argv is logged; tokens only ever arrive via env or stdin.
+set -euo pipefail
+# shellcheck source=test/stubs/_tokens.bash
+source "$(dirname "$0")/_tokens.bash"
+printf '%s\n' "$*" >>"${STUB_STATE:?}/gh.argv"
+dir="${STUB_STATE}/gh"
+
+flag() { # flag <name> <args...> -> value
+  local name=$1
+  shift
+  while (($# > 0)); do
+    if [[ $1 == "${name}" ]]; then
+      printf '%s\n' "${2:-}"
+      return 0
+    fi
+    shift
+  done
+}
+
+env_token() {
+  if [[ -n ${GH_ENTERPRISE_TOKEN:-} ]]; then
+    printf '%s\n' "${GH_ENTERPRISE_TOKEN}"
+  else
+    printf '%s\n' "${GH_TOKEN:-}"
+  fi
+}
+
+case "${1:-} ${2:-}" in
+  "--version ")
+    printf 'gh version %s (stub)\n' "${STUB_GH_VERSION:-2.63.0}"
+    ;;
+  "auth token")
+    host=$(flag --hostname "$@")
+    user=$(flag --user "$@")
+    [[ -f ${dir}/${host}/${user} ]] || {
+      echo "no oauth token found for ${host} account ${user}" >&2
+      exit 1
+    }
+    cat "${dir}/${host}/${user}"
+    echo
+    ;;
+  "auth status")
+    host=$(flag --hostname "$@")
+    active=$(cat "${dir}/${host}/.active" 2>/dev/null || true)
+    {
+      printf '{"hosts":{"%s":[' "${host}"
+      sep=""
+      for f in "${dir}/${host}"/*; do
+        [[ -f ${f} ]] || continue
+        u=$(basename "${f}")
+        printf '%s{"state":"success","active":%s,"host":"%s","login":"%s"}' "${sep}" \
+          "$([[ ${u} == "${active}" ]] && echo true || echo false)" "${host}" "${u}"
+        sep=","
+      done
+      printf ']}}\n'
+    }
+    ;;
+  "auth login")
+    host=$(flag --hostname "$@")
+    [[ " $* " == *" --with-token "* ]] || {
+      echo "gh stub: interactive login unsupported" >&2
+      exit 1
+    }
+    IFS= read -r tok || true
+    stub_lookup "${tok}" || {
+      echo "error validating token: HTTP 401: Bad credentials" >&2
+      exit 1
+    }
+    mkdir -p "${dir}/${host}"
+    printf '%s' "${tok}" >"${dir}/${host}/${LOGIN}"
+    printf '%s' "${LOGIN}" >"${dir}/${host}/.active"
+    ;;
+  "ssh-key add")
+    # gh ssh-key add <file> --title <title>: registers the key with the fake ssh
+    stub_lookup "$(env_token)" || {
+      echo "HTTP 401: Bad credentials" >&2
+      exit 1
+    }
+    read -r type b64 _ <"$3"
+    printf '%s %s %s %s\n' "${LOGIN}" "${GH_HOST:-github.com}" "${type}" "${b64}" >>"${STUB_STATE}/ssh-keys"
+    echo "Public key added to your account" >&2
+    ;;
+  "auth switch")
+    host=$(flag --hostname "$@")
+    user=$(flag --user "$@")
+    [[ -f ${dir}/${host}/${user} ]] || exit 1
+    printf '%s' "${user}" >"${dir}/${host}/.active"
+    ;;
+  "api "*)
+    tok=$(env_token)
+    if ! stub_lookup "${tok}"; then
+      echo "gh: Bad credentials (HTTP 401)" >&2
+      exit 1
+    fi
+    if [[ " $* " == *" -i "* ]]; then
+      printf 'HTTP/2.0 200 OK\r\n'
+      [[ ${SCOPES} == - ]] || printf 'X-Oauth-Scopes: %s\r\n' "${SCOPES//,/, }"
+      [[ ${EXPIRES} == - ]] || printf 'Github-Authentication-Token-Expiration: %s 00:00:00 UTC\r\n' "${EXPIRES}"
+      printf '\r\n'
+    fi
+    printf '{"login":"%s","id":%s}\n' "${LOGIN}" "${ID}"
+    ;;
+  *)
+    # Any other command: report which identity the token in the env maps to.
+    tok=$(env_token)
+    who="none"
+    if stub_lookup "${tok}"; then who=${LOGIN}; fi
+    printf 'gh-stub host=%s user=%s args=%s\n' "${GH_HOST:-}" "${who}" "$*"
+    ;;
+esac

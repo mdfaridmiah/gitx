@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Fake macOS launchctl for tests: `getenv PATH` prints the PATH that GUI apps
+# get ($STUB_STATE/launchd-path; empty means launchd's default).
+set -euo pipefail
+if [[ "$*" == "getenv PATH" && -f ${STUB_STATE:?}/launchd-path ]]; then
+  cat "${STUB_STATE}/launchd-path"
+fi

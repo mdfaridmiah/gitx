@@ -1,0 +1,9 @@
+# Same strictness as the repository root, plus two test-only exceptions:
+#   SC2016  snippets passed to gitx_eval are single-quoted on purpose; they
+#           expand inside the inner shell
+#   SC2154  bats defines output, status, stderr and BATS_* at runtime
+#   SC2088  tests pass literal "~/..." paths on purpose: gitx expands them
+enable=all
+disable=SC2250,SC2310,SC2312,SC2016,SC2154,SC2088
+external-sources=true
+shell=bash

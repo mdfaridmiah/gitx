@@ -1,0 +1,14 @@
+# nix build output links
+/result
+/result-*
+
+# direnv (`use flake`)
+.direnv/
+
+# Python bytecode (test/support/fake_server.py)
+__pycache__/
+
+# editors and macOS
+*.swp
+*~
+.DS_Store
