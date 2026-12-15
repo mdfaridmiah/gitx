@@ -279,6 +279,14 @@ Commands:
                 Ghostscript) unless --force; never overwrites a file
   list          Aliases and whether they run gitx
   remove <name> Remove the alias and its link
+  sync [--dir <dir>] [--force]
+                Make the links match the configuration: link every gitx.alias
+                that does not run gitx yet, delete the links gitx made for
+                names you removed. Edit the config file, then run sync
+
+In ~/.config/gitx/config, one line per name:
+  [gitx]
+    alias = gx
 
 With Nix: programs.gitx.aliases = [ "gx" ]; (Home Manager), or
 gitx.override { aliases = [ "gx" ]; } for the package. Shell completion covers

@@ -10,4 +10,5 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Add gitx, one CLI for multiple Git hosting accounts
+- **alias:** Add extra command names such as gx
 

@@ -439,6 +439,7 @@ Each phase ends with shellcheck, shfmt, bats, a security review and doc updates.
 9. **Opt-in plaintext file store** for keyring-less machines, kept separate from config.
 10. **Keep the name `gitx`.** Distributed via our own tap; the GitX cask clash is documented.
 11. **Live fallback to existing credential helpers** instead of replacing them (gh's approach) or copying their list into gitx's file. Users keep osxkeychain/GCM for gitx hosts, gitx tokens never leak into them, and nothing goes stale. The cost: gitx reimplements how git invokes helpers, and each request reads the helper chain from git config.
+12. **Aliases are symlinks, applied by `gitx alias sync`.** `gitx.alias` in the config is the source of truth; `sync` makes the links match it (like `home-manager switch`), and `add`/`remove` are shortcuts that edit the config and sync one name. Links are real commands, so they work in scripts, IDEs and every shell, unlike shell functions from an init script. gitx records the links it makes (`~/.local/state/gitx/aliases`) and deletes only those. gitx does not sync on every run: read-only commands and git's credential calls never write to a bin directory. The cost: one command after editing the file.
 
 ## Quality gates
 

@@ -33,6 +33,7 @@ $ gitx gh pr list                             # gh, as the account that applies 
 - `gitx git setup | status | rollback`: the credential helper and per-directory identity / SSH key. Your other credential helpers (osxkeychain, GCM) keep working, and never get a copy of a gitx token.
 - `gitx gh | glab | bb | exec -- <cmd>`: run tools as the right account
 - `gitx doctor`: dependencies, credentials, git wiring (including GUI apps on macOS), SSH keys
+- `gitx alias add | list | remove | sync`: extra names for gitx, e.g. `gx`
 - `gitx host`, `gitx provider`, `gitx config`, `gitx completion bash | zsh`, `gitx version`
 - `--json` on every command, typed exit codes, secrets redacted from all output
 
@@ -124,6 +125,40 @@ programs.gitx = {
 
 - **Tokens:** they never go into Nix. Use `tokenFile` (sops-nix, agenix), or run `gitx auth login <alias>` once for the keyring; GitHub accounts use your `gh` logins.
 - **`mutable`:** with the default `mutable = true`, gitx commands still add accounts and choices in `~/.config/gitx/config` next to the Nix layer. `mutable = false` makes your dotfiles the only source.
+
+### Aliases: a shorter name such as `gx`
+
+An alias runs gitx itself: help, hints and errors show the name you typed, and git keeps using `gitx credential`. Pick one way per machine.
+
+**Home Manager** (standalone, or inside nix-darwin) builds the names into the package, next to `gitx`, with completion. Remove a name from the list and switch again to drop it.
+
+```nix
+programs.gitx = {
+  enable = true;
+  aliases = [ "gx" ];
+};
+```
+
+**Nix without Home Manager**, e.g. nix-darwin's `environment.systemPackages` or `home.packages`:
+
+```nix
+(inputs.gitx.packages.${pkgs.stdenv.hostPlatform.system}.default.override { aliases = [ "gx" ]; })
+```
+
+**macOS or Linux without Nix**, or a `nix profile` install: write the names in `~/.config/gitx/config` and sync. Sync links new names into `~/.local/bin` and deletes the links of names you removed, but only links gitx made itself.
+
+```ini
+[gitx]
+	alias = gx
+```
+
+```sh
+gitx alias sync                     # or in one step: gitx alias add gx
+eval "$(gitx completion zsh)"       # reload completion for the new name
+```
+
+- **Safety:** gitx refuses a name another command already has (`gs` is Ghostscript) unless you pass `--force`, never overwrites a file, and won't link to a `/nix/store` path, because that link would break on the next upgrade.
+- **Both at once:** with Home Manager and `mutable = true`, keep shared names in Nix and add per-machine ones in the config file. `gitx alias list` shows the source of each (`nix` or `user`), and `gitx doctor` checks that every alias still runs gitx.
 
 ## Development
 

@@ -96,6 +96,14 @@ EOF
   assert_status 2
   assert_contains "${stderr}" "~/tools/gz already exists; gitx never overwrites files"
   assert_equal "$(cat "${HOME}/tools/gz")" "mine"
+  # the file is the command on PATH: --force would not help, so do not offer it
+  mkdir -p "${HOME}/.local/bin"
+  printf '#!/bin/sh\n' >"${HOME}/.local/bin/gz"
+  chmod +x "${HOME}/.local/bin/gz"
+  run --separate-stderr gitx alias add gz
+  assert_status 2
+  assert_contains "${stderr}" "~/.local/bin/gz already exists; gitx never overwrites files"
+  refute_contains "${stderr}" "--force"
   run git config --file "${CFG_DIR}/config" --get-all gitx.alias
   assert_status 1
 }
@@ -126,6 +134,95 @@ EOF
   assert_contains "${stderr}" "programs.gitx.aliases"
 }
 
+@test "alias sync applies aliases written in the config file" {
+  write_user <<'EOF'
+[gitx]
+	alias = gx
+	alias = g2
+EOF
+  run gitx alias list
+  assert_contains "${output}" "gx     not on PATH  user"
+  assert_contains "${output}" "link the missing ones with: gitx alias sync"
+  run gitx doctor
+  assert_contains "${output}" "-> run: gitx alias sync"
+  run --separate-stderr gitx alias add gx
+  assert_status 2
+  assert_contains "${stderr}" "hint: run: gitx alias sync"
+
+  run gitx alias sync
+  assert_success
+  assert_contains "${output}" "added alias 'gx' (~/.local/bin/gx -> "
+  assert_contains "${output}" "added alias 'g2' (~/.local/bin/g2 -> "
+  run "${HOME}/.local/bin/g2" version
+  assert_success
+  run gitx alias sync
+  assert_success
+  assert_equal "${output}" "gitx: aliases are in sync"
+
+  # deleting a line and syncing removes that alias's link, and only that
+  printf '[gitx]\n\talias = gx\n' >"${CFG_DIR}/config"
+  run gitx alias sync
+  assert_success
+  assert_contains "${output}" "removed alias 'g2' (deleted ~/.local/bin/g2)"
+  [[ ! -e ${HOME}/.local/bin/g2 && -L ${HOME}/.local/bin/gx ]]
+  run gitx alias sync
+  assert_equal "${output}" "gitx: aliases are in sync"
+}
+
+@test "an alias keeps stdout and stderr in order when both go to one pipe" {
+  printf '[gitx]\n\talias = gx\n\talias = g2\n' | write_user
+  gitx alias sync >/dev/null 2>&1
+  printf '[gitx]\n\talias = gx\n' >"${CFG_DIR}/config"
+  run gx alias sync
+  assert_success
+  assert_equal "${output}" "removed alias 'g2' (deleted ~/.local/bin/g2)
+gx: reload completion: eval \"\$(gx completion bash)\" or zsh"
+}
+
+@test "alias sync deletes only links it made, and keeps going past a conflict" {
+  # links gitx did not record stay, even when they run gitx
+  mkdir -p "${HOME}/.local/bin"
+  ln -s "$(type -P gitx)" "${HOME}/.local/bin/mine"
+  # a recorded link the user replaced with a file stays too
+  printf '[gitx]\n\talias = g3\n' | write_user
+  gitx alias sync >/dev/null
+  printf '[gitx]\n' >"${CFG_DIR}/config"
+  rm "${HOME}/.local/bin/g3"
+  printf 'user file\n' >"${HOME}/.local/bin/g3"
+  run gitx alias sync
+  assert_success
+  assert_equal "$(cat "${HOME}/.local/bin/g3")" "user file"
+  [[ -L ${HOME}/.local/bin/mine ]]
+  assert_equal "$(cat "${HOME}/.local/state/gitx/aliases" 2>/dev/null || true)" ""
+
+  mkdir -p "${BATS_TEST_TMPDIR}/other"
+  printf '#!/bin/sh\n' >"${BATS_TEST_TMPDIR}/other/gs"
+  chmod +x "${BATS_TEST_TMPDIR}/other/gs"
+  printf '[gitx]\n\talias = gs\n\talias = gx\n' >"${CFG_DIR}/config"
+  PATH="${BATS_TEST_TMPDIR}/other:${PATH}" run --separate-stderr gitx alias sync
+  assert_status 2
+  assert_contains "${stderr}" "'gs' is already a command"
+  assert_contains "${output}" "added alias 'gx'"
+  [[ ! -e ${HOME}/.local/bin/gs ]]
+  PATH="${BATS_TEST_TMPDIR}/other:${PATH}" run --separate-stderr gitx --json alias sync
+  assert_status 2
+  assert_equal "$(jq -c '[.unchanged, [.failed[].alias]]' <<<"${output}")" '[["gx"],["gs"]]'
+  # --force links it, and says the other gs still wins on PATH
+  PATH="${BATS_TEST_TMPDIR}/other:${PATH}" run --separate-stderr gitx alias sync --force
+  assert_success
+  assert_contains "${stderr}" "'gs' still runs ${BATS_TEST_TMPDIR}/other/gs, which comes before ~/.local/bin on your PATH"
+  [[ -L ${HOME}/.local/bin/gs ]]
+}
+
+@test "alias remove deletes the link recorded in another directory" {
+  gitx alias add gx --dir ~/tools 2>/dev/null
+  [[ -L ${HOME}/tools/gx ]]
+  run gitx alias remove gx
+  assert_success
+  assert_equal "${output}" "removed alias 'gx' (deleted ~/tools/gx)"
+  [[ ! -e ${HOME}/tools/gx ]]
+}
+
 @test "doctor checks every alias" {
   gitx alias add gx
   run gitx doctor
@@ -136,6 +233,12 @@ EOF
   PATH="${BATS_TEST_TMPDIR}/other:${PATH}" run "${GITX_TEST_BASH}" "${GITX}" doctor
   assert_status 1
   assert_contains "${output}" "FAIL  alias gx: runs another program: ${BATS_TEST_TMPDIR}/other/gx"
+  mkdir -p "${HOME}/other"
+  mv "${BATS_TEST_TMPDIR}/other/gx" "${HOME}/other/gx"
+  PATH="${HOME}/other:${PATH}" run "${GITX_TEST_BASH}" "${GITX}" doctor
+  assert_contains "${output}" "FAIL  alias gx: runs another program: ~/other/gx"
+  PATH="${HOME}/other:${PATH}" run "${GITX_TEST_BASH}" "${GITX}" alias list
+  assert_contains "${output}" "runs another program (~/other/gx)"
   rm "${HOME}/.local/bin/gx"
   run gitx doctor
   assert_contains "${output}" "WARN  alias gx: not on PATH"

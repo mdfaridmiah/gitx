@@ -81,13 +81,27 @@ hints and messages then show `gx`, and git keeps using `gitx credential`.
 gitx alias add gx                                   # link in ~/.local/bin, recorded in the config
 ```
 
+Or write the names in `~/.config/gitx/config` and apply them, the same way
+for adding and removing:
+
+```ini
+[gitx]
+	alias = gx
+```
+
+```sh
+gitx alias sync     # links new names, deletes the links of names you removed
+```
+
 ```nix
 programs.gitx.aliases = [ "gx" ];                   # Home Manager
 inputs.gitx.packages.${system}.default.override { aliases = [ "gx" ]; }   # the package
 ```
 
 gitx refuses a name another command already has (`gs` is Ghostscript) unless
-you pass `--force`, and `gitx doctor` checks that every alias still runs gitx.
+you pass `--force`, never overwrites a file, and deletes only links it made
+(recorded in `~/.local/state/gitx/aliases`). `gitx doctor` checks that every
+alias still runs gitx.
 
 ## Shell completion
 

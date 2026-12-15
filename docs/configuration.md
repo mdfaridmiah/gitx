@@ -74,7 +74,7 @@ each entry with its source (`nix` or `user`).
 | `credentialStore` | `keyring`, `file` | `keyring` | Where gitx stores the tokens it keeps. `file` is a plaintext store for machines without a keyring. |
 | `helperFallback` | `after`, `before`, `off` | `after` | When gitx runs your other git credential helpers for gitx hosts: when gitx has no answer, before gitx, or never. |
 | `mutable` | boolean | `true` | `false`: gitx commands never write configuration. |
-| `alias` | command name, repeatable | none | Extra names for gitx, e.g. `gx` (`gitx alias add`). Each runs gitx and shows its own name in help and messages. |
+| `alias` | command name, repeatable | none | Extra names for gitx, e.g. `gx` (`gitx alias add`, or write it here and run `gitx alias sync`). Each runs gitx and shows its own name in help and messages. |
 
 ### `[host "<id>"]`
 
