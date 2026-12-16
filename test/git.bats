@@ -23,6 +23,49 @@ block() {
     "[include]" "$(printf '\tpath = "~/.config/gitx/git/gitconfig"')"
 }
 
+# fill <host>: git's answer for https://<host>, as a tool that runs git with a
+# minimal PATH (Homebrew) gets it: no gitx on PATH.
+fill() {
+  printf 'protocol=https\nhost=%s\n\n' "$1" | PATH=$(path_without_gitx) GIT_TERMINAL_PROMPT=0 git credential fill
+}
+
+@test "git gets credentials without gitx on its PATH" {
+  add_account
+  gitx git setup --yes >/dev/null
+  run fill gitlab.com
+  assert_success
+  assert_contains "${output}" "username=fmiah"
+  assert_contains "${output}" "password=${GL_COMPANY}"
+}
+
+@test "a gitx path with a space is quoted for git, and still recognised" {
+  add_account
+  mkdir -p "${HOME}/my tools/bin"
+  cp "${BATS_TEST_TMPDIR}/bin/gitx" "${HOME}/my tools/bin/gitx"
+  PATH="${HOME}/my tools/bin:$(path_without_gitx)" gitx git setup --yes >/dev/null
+  assert_contains "$(cat "${MANAGED}")" "helper = !~/'my tools/bin/gitx' credential"
+  run fill gitlab.com
+  assert_contains "${output}" "password=${GL_COMPANY}"
+  run gitx git status
+  assert_contains "${output}" "https://gitlab.com  gitx"
+}
+
+@test "under Nix, git runs gitx from the profile, never from the store" {
+  add_account
+  # shellcheck disable=SC2030 # each test sets its own fake store
+  export NIX_STORE="${BATS_TEST_TMPDIR}/store"
+  mkdir -p "${NIX_STORE}/abc-gitx/bin"
+  cp "${BATS_TEST_TMPDIR}/bin/gitx" "${NIX_STORE}/abc-gitx/bin/gitx"
+  # only the store copy, as Home Manager's activation runs it: by name
+  PATH="${NIX_STORE}/abc-gitx/bin:$(path_without_gitx)" run gitx git setup --dry-run
+  assert_contains "${output}" "helper = !gitx credential"
+  refute_contains "${output}" "${NIX_STORE}"
+  mkdir -p "${HOME}/.nix-profile/bin"
+  ln -s "${NIX_STORE}/abc-gitx/bin/gitx" "${HOME}/.nix-profile/bin/gitx"
+  PATH="${NIX_STORE}/abc-gitx/bin:$(path_without_gitx)" run gitx git setup --dry-run
+  assert_contains "${output}" "helper = !~/.nix-profile/bin/gitx credential"
+}
+
 @test "setup --dry-run shows the change and writes nothing" {
   add_account
   printf '[user]\n\tname = Me\n' >"${HOME}/.gitconfig"
@@ -62,11 +105,11 @@ $(block)"
 	managed = true
 [credential \"https://gitlab.com\"]
 	helper =
-	helper = !gitx credential"
+	helper = !${BATS_TEST_TMPDIR}/bin/gitx credential"
   backup=$(find "${HOME}/.local/state/gitx/backups" -name .gitconfig)
   assert_equal "$(cat "${backup}")" "[user]
 	name = Me"
-  assert_equal "$(git config --get-all credential.https://gitlab.com.helper | tr '\n' '|')" "|!gitx credential|"
+  assert_equal "$(git config --get-all credential.https://gitlab.com.helper | tr '\n' '|')" "|!${BATS_TEST_TMPDIR}/bin/gitx credential|"
   cp "${HOME}/.gitconfig" "${BATS_TEST_TMPDIR}/after"
   run gitx git setup --yes
   assert_success
@@ -137,6 +180,7 @@ $(block)"
 
 @test "a Home Manager (Nix store) git config is never edited" {
   add_account
+  # shellcheck disable=SC2031 # each test sets its own fake store
   export NIX_STORE="${BATS_TEST_TMPDIR}/nix/store"
   mkdir -p "${NIX_STORE}/abc-home-manager-files"
   printf '[user]\n\tname = Nix\n' >"${NIX_STORE}/abc-home-manager-files/gitconfig"

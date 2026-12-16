@@ -175,7 +175,8 @@ cmd_git_setup() {
         ;;
     esac
   fi
-  if ! util_has_cmd gitx; then
+  self_helper_path
+  if [[ -z ${REPLY} ]] && ! PATH=${GITX_USER_PATH:-${PATH}} util_has_cmd gitx; then
     log_warn "'gitx' is not on PATH, so git cannot run 'gitx credential'; install gitx on PATH (see: gitx doctor)"
   fi
   out_done "git is set up: credentials for gitx hosts come from gitx (check with: gitx git status)" \

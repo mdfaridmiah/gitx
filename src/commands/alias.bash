@@ -73,7 +73,7 @@ alias__state() {
   path=$(command -v "$1" 2>/dev/null || true)
   if [[ -z ${path} || ${path} != /* ]]; then
     REPLY="missing"
-  elif doc__is_gitx "${path}"; then
+  elif self_is_gitx "${path}"; then
     REPLY="ok"
   else
     REPLY="other:${path}"
@@ -89,7 +89,7 @@ alias__target() {
     die "${EX_NOTFOUND}" "gitx is not on PATH, so an alias would have nothing to run" \
       "install gitx on PATH first (see: gitx doctor)"
   fi
-  if ! doc__is_gitx "${target}"; then
+  if ! self_is_gitx "${target}"; then
     die "${EX_ERROR}" "the gitx on PATH (${target}) is a different program"
   fi
   if util_in_nix_store "${target}"; then
@@ -140,7 +140,7 @@ alias__record() {
 # A link gitx may delete: a symlink that runs gitx, or one whose target is
 # gone (gitx moved).
 alias__is_own_link() {
-  [[ -L $1 ]] && { doc__is_gitx "$1" || [[ ! -e $1 ]]; }
+  [[ -L $1 ]] && { self_is_gitx "$1" || [[ ! -e $1 ]]; }
 }
 
 # alias__link <name> <dir> <force> <target>: make <dir>/<name> a link to
@@ -172,7 +172,7 @@ alias__link() {
     return "${EX_USAGE}"
   fi
   existing=$(command -v "${name}" 2>/dev/null || true)
-  if [[ -n ${existing} ]] && ! doc__is_gitx "${existing}" && ((force == 0)); then
+  if [[ -n ${existing} ]] && ! self_is_gitx "${existing}" && ((force == 0)); then
     ALIAS_ERR="'${name}' is already a command ($(util_tilde "${existing}")); an alias would hide it or be hidden by it"
     ALIAS_HINT="pick another name, or pass --force"
     return "${EX_USAGE}"

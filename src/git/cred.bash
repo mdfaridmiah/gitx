@@ -1,7 +1,7 @@
 # cred_ - git credential helper: `gitx credential get|store|erase`
 #
 # gitx's managed git config resets the helper list for every host that has a
-# gitx account and lists only `!gitx credential` there. gitx answers with the
+# gitx account and lists only gitx there (`!<full path>/gitx credential`). gitx answers with the
 # account that applies, and runs the user's other helpers itself ("live
 # fallback", read from git config on every request). It forwards store/erase
 # to them only for credentials it did not serve, so they never keep a copy of
@@ -30,7 +30,7 @@ CRED_GENERIC_USERS=" git oauth2 x-access-token x-oauth-basic x-token-auth x-bitb
 
 # A helper value that runs gitx's own credential command.
 cred_is_gitx_helper() {
-  local re='^![[:space:]]*([^[:space:]]*/)?gitx[[:space:]]+credential([[:space:]]|$)'
+  local re="^![[:space:]]*([^[:space:]']*/|~/'[^']*/|'[^']*/)?gitx'?[[:space:]]+credential([[:space:]]|\$)"
   [[ $1 =~ ${re} ]]
 }
 
@@ -204,7 +204,9 @@ cred__username() {
 
 # cred__own <get|match>: gitx's own answer; meant to run in a subshell, so a
 # config or secret error only drops gitx's answer, never the fallback.
-#   get    prints "alias\nusername\ntoken"
+#   get    prints "alias\nusername\ntoken"; the alias and username come
+#          first, so the caller knows the account even when its token cannot
+#          be loaded (then the token line is missing)
 #   match  prints the alias when the request's password is that account's token
 cred__own() {
   local token=""
@@ -212,6 +214,9 @@ cred__own() {
   cred__match_host || return 0
   cred__pick_account || return 0
   log_debug "credential request for ${CRED_HOST_ID}: account '${CRED_ALIAS}' (${CRED_REASON})"
+  if [[ $1 == get ]]; then
+    printf '%s\n%s\n' "${CRED_ALIAS}" "$(cred__username)"
+  fi
   if ! secret_get "${CRED_ALIAS}" token; then
     if [[ $1 == get ]]; then
       log_warn "no credential stored for account '${CRED_ALIAS}' (log in with: gitx auth login ${CRED_ALIAS})"
@@ -219,7 +224,7 @@ cred__own() {
     return 0
   fi
   case $1 in
-    get) printf '%s\n%s\n%s\n' "${CRED_ALIAS}" "$(cred__username)" "${token}" ;;
+    get) printf '%s\n' "${token}" ;;
     match)
       if [[ -n ${CRED_PASSWORD} && ${CRED_PASSWORD} == "${token}" ]]; then
         printf '%s\n' "${CRED_ALIAS}"
@@ -436,6 +441,32 @@ cred_fallback_get() {
       break
     fi
   done
+  printf '%s' "${answer}"
+}
+
+# cred_fallback_for <alias> <username>: gitx picked <alias> but has no token
+# for it (not logged in, or its CLI cannot run). A fallback helper may still
+# hold that account's credential, but only an answer for its username will
+# do: any other would be another account, silently. A generic username
+# (oauth2, x-access-token, ...) names no account, so then nothing will do.
+cred_fallback_for() {
+  local alias=$1 user=$2 answer line
+  if [[ -z ${user} || ${CRED_GENERIC_USERS} == *" ${user} "* ]]; then
+    log_debug "no fallback for '${alias}': its git username names no account"
+    return 0
+  fi
+  if [[ -z ${CRED_USERNAME} ]]; then
+    CRED_INPUT=$(cred__state_set "${CRED_INPUT}" "username=${user}")
+  elif [[ ${CRED_USERNAME} != "${user}" ]]; then
+    return 0
+  fi
+  answer=$(cred_fallback_get)
+  while IFS= read -r line; do
+    if [[ ${line} == username=* && ${line#username=} != "${user}" ]]; then
+      log_warn "a credential helper answered for '${line#username=}', not '${alias}''s login '${user}'; ignoring it"
+      return 0
+    fi
+  done <<<"${answer}"
   printf '%s' "${answer}"
 }
 

@@ -38,31 +38,6 @@ doc__private() {
   fi
 }
 
-# A directory holding gitx that survives upgrades: a Nix profile instead of a
-# store path (which changes with every build).
-doc__stable_bin() {
-  local dir
-  dir=$(dirname -- "$1")
-  if util_in_nix_store "${dir}"; then
-    for dir in "${HOME}/.nix-profile/bin" "/etc/profiles/per-user/${USER:-$(id -un)}/bin" \
-      "${XDG_STATE_HOME:-${HOME}/.local/state}/nix/profile/bin" /run/current-system/sw/bin; do
-      if [[ -x ${dir}/gitx ]]; then
-        printf '%s\n' "${dir}"
-        return 0
-      fi
-    done
-    dir="${HOME}/.nix-profile/bin"
-  fi
-  printf '%s\n' "${dir}"
-}
-
-# True when a file looks like this gitx (the script or its Nix wrapper).
-doc__is_gitx() {
-  local real
-  real=$(util_resolve_file "$1" 2>/dev/null || printf '%s' "$1")
-  head -c 8192 -- "${real}" 2>/dev/null | grep -q -e 'one CLI for multiple Git hosting accounts' -e '\.gitx-wrapped'
-}
-
 doc_core() {
   local v
   doc_add core ok "bash" "${BASH_VERSION}"
@@ -196,7 +171,7 @@ doc__store_paths() {
 }
 
 doc_git() {
-  local stage target url missing="" path_gitx gui
+  local stage target url missing="" path_gitx gui installed runs=""
   run_tmpdir
   stage="${GITX_TMPDIR}/doctor-stage"
   gitcfg_generate "${stage}"
@@ -206,6 +181,12 @@ doc_git() {
     doc_add git warn "managed config" "out of date" "run: gitx git setup"
   else
     doc_add git ok "managed config" "$(util_tilde "$(gitcfg_dir)/gitconfig") is up to date"
+  fi
+  gitcfg_installed_helper
+  installed=${REPLY}
+  if [[ -n ${installed} && ! -x ${installed} ]]; then
+    doc_add git fail "gitx for git" "git runs $(util_tilde "${installed}"), which is gone, so it gets no credentials for gitx hosts" \
+      "run: gitx git setup"
   fi
   target=$(gitcfg_global_file)
   gitcfg_file_mode "${target}"
@@ -237,21 +218,30 @@ doc_git() {
       doc_add git ok "credential helper" "git asks gitx first for every host that has an account"
     fi
   fi
-  path_gitx=$(command -v gitx 2>/dev/null || true)
-  if [[ -z ${path_gitx} ]]; then
+  path_gitx=$(PATH=${GITX_USER_PATH:-${PATH}} command -v gitx 2>/dev/null || true)
+  # what git runs: gitx by the full path in the managed config, else by name
+  if [[ -n ${installed} && -x ${installed} ]]; then
+    runs=${installed}
+  fi
+  if [[ -z ${path_gitx} && -n ${runs} ]]; then
+    doc_add git warn "gitx on PATH" "not found: git runs $(util_tilde "${runs}") by its full path, but your shell does not find gitx" \
+      "install gitx on your PATH (e.g. nix profile install, or a Home Manager package)"
+  elif [[ -z ${path_gitx} ]]; then
     doc_add git fail "gitx on PATH" "not found: git cannot run 'gitx credential'" \
       "install gitx on your PATH (e.g. nix profile install, or a Home Manager package)"
-  elif ! doc__is_gitx "${path_gitx}"; then
+  elif ! self_is_gitx "${path_gitx}"; then
     doc_add git fail "gitx on PATH" "$(util_tilde "${path_gitx}") is a different program (the GitX GUI's CLI?)" \
       "put this gitx earlier on PATH, or remove the other one (brew uninstall --cask gitx)"
   else
     doc_add git ok "gitx on PATH" "$(util_tilde "${path_gitx}")"
-    if [[ $(uname -s) == Darwin ]] && util_has_cmd launchctl; then
+    if [[ -n ${runs} ]]; then
+      doc_add git ok "gitx for apps" "git runs $(util_tilde "${runs}") by its full path, so GUI clients and tools with their own PATH (Homebrew) reach it"
+    elif [[ $(uname -s) == Darwin ]] && util_has_cmd launchctl; then
       gui=$(launchctl getenv PATH 2>/dev/null || true)
       gui=${gui:-/usr/bin:/bin:/usr/sbin:/sbin}
       if ! PATH=${gui} command -v gitx >/dev/null 2>&1; then
         doc_add git warn "gitx for GUI apps" "apps started from the Dock or Finder use PATH ${gui}, without gitx" \
-          "git clients that do not load your shell environment cannot run it; for all apps: sudo launchctl config user path \"$(doc__stable_bin "${path_gitx}"):${gui}\" and log in again"
+          "git clients that do not load your shell environment cannot run it; for all apps: sudo launchctl config user path \"$(self_stable_bin "${path_gitx}"):${gui}\" and log in again"
       else
         doc_add git ok "gitx for GUI apps" "reachable through the GUI PATH"
       fi

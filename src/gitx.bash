@@ -17,7 +17,7 @@
 #   - every log line goes through log_scrub
 #
 # Layout (src/), inner layers first; src/build joins the files into gitx:
-#   core/      util_ log_ err_ run_ prompt_ out_
+#   core/      util_ log_ err_ run_ prompt_ out_ self_
 #   config/    cfg_ host_ account_ secret_
 #   providers/ provider_ and one file per provider
 #   auth.bash resolve.bash, git/ (git_ cred_ gitcfg_ block_ project_ ssh_)
@@ -58,7 +58,7 @@ REPLY=""
 
 # The name gitx was started as (an alias such as "gx" when run through one).
 # Help, hints and messages show it; anything that names the program itself
-# (git's "!gitx credential", ~/.config/gitx, gitx.* keys) stays "gitx".
+# (git's "gitx credential", ~/.config/gitx, gitx.* keys) stays "gitx".
 GITX_PROG="gitx"
 # Commands whose name follows the program name in user-facing text.
 GITX_SUBCOMMANDS="account|auth|host|provider|project|identity|ssh|git|gh|glab|bb|exec|config|doctor|completion|version|help|alias|use|shell"

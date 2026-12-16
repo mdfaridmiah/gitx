@@ -41,34 +41,33 @@ doctor_check() {
   assert_equal "${output}" ""
 }
 
-# PATH without any gitx, including one installed on the machine running the
-# tests: a directory holding a gitx is mirrored without it.
-path_without_gitx() {
-  local dir out="" n=0 f
-  local -a dirs
-  IFS=: read -r -a dirs <<<"${PATH}"
-  for dir in "${dirs[@]}"; do
-    if [[ -e ${dir}/gitx ]]; then
-      n=$((n + 1))
-      mkdir -p "${BATS_TEST_TMPDIR}/nogitx/${n}"
-      for f in "${dir}"/*; do
-        [[ ${f##*/} == gitx ]] || ln -sf "${f}" "${BATS_TEST_TMPDIR}/nogitx/${n}/"
-      done
-      dir="${BATS_TEST_TMPDIR}/nogitx/${n}"
-    fi
-    out+="${out:+:}${dir}"
-  done
-  printf '%s\n' "${out}"
-}
-
 @test "not set up, and gitx missing from PATH" {
   run gitx --json doctor
   assert_success
   assert_equal "$(doctor_check "managed config")" "warn"
   healthy
+  # git still runs gitx by its full path; only the shell misses it (gitx's
+  # own wider PATH does not count)
+  GITX_FALLBACK_PATH="${BATS_TEST_TMPDIR}/bin" PATH=$(path_without_gitx) run --separate-stderr "${GITX_TEST_BASH}" "${GITX}" doctor
+  assert_contains "${output}" "WARN  gitx on PATH: not found: git runs ${BATS_TEST_TMPDIR}/bin/gitx by its full path, but your shell does not find gitx"
+  # a managed config that runs gitx by name: git cannot run it at all
+  sed -i.bak 's|helper = !.*gitx credential|helper = !gitx credential|' "${CFG_DIR}/git/gitconfig"
   PATH=$(path_without_gitx) run --separate-stderr "${GITX_TEST_BASH}" "${GITX}" doctor
   assert_status 1
   assert_contains "${output}" "FAIL  gitx on PATH: not found: git cannot run 'gitx credential'"
+}
+
+@test "the gitx that git runs is gone: a failure" {
+  mkdir -p "${HOME}/opt"
+  cp "${BATS_TEST_TMPDIR}/bin/gitx" "${HOME}/opt/gitx"
+  PATH="${HOME}/opt:$(path_without_gitx)" gitx git setup --yes >/dev/null
+  rm "${HOME}/opt/gitx"
+  run gitx --json doctor
+  assert_status 1
+  assert_equal "$(doctor_check "gitx for git")" "fail"
+  run gitx doctor
+  assert_contains "${output}" "FAIL  gitx for git: git runs ~/opt/gitx, which is gone, so it gets no credentials for gitx hosts"
+  assert_contains "${output}" "-> run: gitx git setup"
 }
 
 @test "another program named gitx on PATH is a failure" {
@@ -93,8 +92,14 @@ path_without_gitx() {
   fi
   healthy
   printf '/usr/bin:/bin' >"${STUB_STATE}/launchd-path"
+  # git runs gitx by its full path: GUI apps reach it whatever their PATH
   run gitx doctor
   assert_success
+  assert_contains "${output}" "ok    gitx for apps: git runs ${BATS_TEST_TMPDIR}/bin/gitx by its full path"
+  refute_contains "${output}" "gitx for GUI apps"
+  # a managed config that runs gitx by name (no full path to give)
+  sed -i.bak 's|helper = !.*gitx credential|helper = !gitx credential|' "${CFG_DIR}/git/gitconfig"
+  run gitx doctor
   assert_contains "${output}" "WARN  gitx for GUI apps: apps started from the Dock or Finder use PATH /usr/bin:/bin, without gitx"
   assert_contains "${output}" "sudo launchctl config user path"
 }

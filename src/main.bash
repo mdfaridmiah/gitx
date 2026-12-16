@@ -10,6 +10,10 @@ main() {
   # The name gitx was started as. The Nix wrapper passes it in GITX_ARGV0
   # (a wrapped bash script's own $0 is its file); never pass it on.
   GITX_PROG=$(basename -- "${GITX_ARGV0:-$0}")
+  GITX_SELF=${GITX_ARGV0:-$0}
+  if [[ ${GITX_SELF} != /* ]]; then
+    GITX_SELF="${PWD%/}/${GITX_SELF#./}"
+  fi
   unset GITX_ARGV0
   if ! util_valid_name "${GITX_PROG}"; then
     GITX_PROG="gitx"
@@ -24,6 +28,11 @@ main() {
   fi
   cfg_init_paths
   shell_strip_path "${PATH}"
+  PATH=${REPLY}
+  # tools that run git with a minimal PATH (Homebrew, GUI apps) start gitx
+  # without the user's: still find gh, glab and twg
+  GITX_USER_PATH=${PATH}
+  self_path_fallback "${PATH}"
   PATH=${REPLY}
   cli_parse_args "$@"
   run_tmpdir

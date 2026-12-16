@@ -30,6 +30,9 @@ gitx_sandbox() {
   mkdir -p "${STUB_STATE}"
   export GITX_KEYRING=none
   export GITX_SECURITY_BIN="${GITX_ROOT}/test/stubs/security"
+  # gitx appends the usual homes of gh and glab to its PATH: none here, so
+  # tests never pick up the machine's
+  export GITX_FALLBACK_PATH=""
   CFG_DIR="${HOME}/.config/gitx"
   mkdir -p "${CFG_DIR}"
   # Never run inside the developer's checkout (its remotes would leak in).
@@ -193,4 +196,30 @@ fake_server_stop() {
     wait "${FAKE_PID}" 2>/dev/null || true
     FAKE_PID=""
   fi
+}
+
+# path_without <command>: PATH without that command, including one installed
+# on the machine running the tests: a directory holding it is mirrored
+# without it (every other command there stays).
+path_without() {
+  local cmd=$1 dir out="" n=0 f
+  local -a dirs
+  IFS=: read -r -a dirs <<<"${PATH}"
+  for dir in "${dirs[@]}"; do
+    if [[ -e ${dir}/${cmd} ]]; then
+      n=$((n + 1))
+      mkdir -p "${BATS_TEST_TMPDIR}/without-${cmd}/${n}"
+      for f in "${dir}"/*; do
+        [[ ${f##*/} == "${cmd}" ]] || ln -sf "${f}" "${BATS_TEST_TMPDIR}/without-${cmd}/${n}/"
+      done
+      dir="${BATS_TEST_TMPDIR}/without-${cmd}/${n}"
+    fi
+    out+="${out:+:}${dir}"
+  done
+  printf '%s\n' "${out}"
+}
+
+# PATH without any gitx: as tools that run git with a minimal PATH see it.
+path_without_gitx() {
+  path_without gitx
 }

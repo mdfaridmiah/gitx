@@ -486,12 +486,18 @@ in
     # update them too), so they are written by gitx itself, not linked from the
     # store.
     home.activation.gitx = mkIf cfg.manageGit (
-      lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        if ! XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} \
-          run ${lib.getExe finalPackage} --quiet --no-input git setup --files-only; then
-          warnEcho "gitx: could not update its git config; run: gitx doctor"
-        fi
-      ''
+      # after installPackages, so the profile holds the gitx that git runs
+      lib.hm.dag.entryAfter
+        [
+          "writeBoundary"
+          "installPackages"
+        ]
+        ''
+          if ! XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} \
+            run ${lib.getExe finalPackage} --quiet --no-input git setup --files-only; then
+            warnEcho "gitx: could not update its git config; run: gitx doctor"
+          fi
+        ''
     );
   };
 }

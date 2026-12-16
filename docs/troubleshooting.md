@@ -48,9 +48,12 @@ printf 'protocol=https\nhost=github.com\n' | gitx credential get   # ask it dire
 - **A later `helper =` in your git config resets the list:** `gitx doctor`
   reports "git does not ask gitx". Remove the reset, or keep gitx's include
   after it.
-- **GUI git clients (started from the Dock or Finder):** they may not find
-  `gitx` on their PATH. `gitx doctor` says so on macOS and prints the
-  `launchctl config user path` command that fixes it for all apps.
+- **GUI git clients and Homebrew** run git with their own, minimal PATH. git
+  runs gitx by the full path in gitx's managed config, so that works; if you
+  moved or reinstalled gitx, `gitx doctor` reports "gitx for git: git runs
+  ..., which is gone": run `gitx git setup`. Only when gitx has no stable path (no Nix
+  profile) does git look it up on PATH, and `gitx doctor` then prints the
+  `launchctl config user path` command that fixes it for all apps on macOS.
 - **The token is rejected:** `gitx auth status` shows `rejected` or `invalid`.
   Log in again with `gitx auth login <alias>`.
 

@@ -109,7 +109,13 @@ let
     export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1
 
     gitx --no-color doctor
-    test "$(git config --get-all credential.${url}.helper | tr '\n' '|')" = '|!gitx credential|'
+    # gitx by a full path that is not a store path (or by name)
+    helpers=$(git config --get-all credential.${url}.helper | tr '\n' '|')
+    case $helpers in
+      *'/nix/store/'*) echo "store path in the helper: $helpers" >&2; exit 1 ;;
+      '|!'*'gitx credential|') ;;
+      *) echo "unexpected helpers: $helpers" >&2; exit 1 ;;
+    esac
 
     # the host's default account clones and pushes
     git clone -q ${url}/git/proj.git "$HOME/a"

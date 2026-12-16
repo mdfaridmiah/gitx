@@ -10,7 +10,7 @@ out=${1:-${src%/src}/gitx}
 # Functions can be defined in any order, so the order is for reading.
 files=(
   gitx
-  core/util core/log core/err core/run core/prompt core/out
+  core/util core/log core/err core/run core/prompt core/out core/self
   config/cfg config/host config/account config/secret
   git/git
   providers/provider providers/github providers/gitlab providers/bitbucket

@@ -53,12 +53,22 @@ cmd_credential() {
       return 0
     fi
   fi
-  rec=$(cred__own get) || rec=""
+  # kept on failure: the account comes before a token that fails to load
+  rec=$(cred__own get) || true
   if [[ -n ${rec} ]]; then
-    alias=${rec%%$'\n'*}
-    rec=${rec#*$'\n'}
-    user=${rec%%$'\n'*}
-    token=${rec#*$'\n'}
+    {
+      IFS= read -r alias || true
+      IFS= read -r user || true
+      IFS= read -r token || true
+    } <<<"${rec}"
+    if [[ -z ${token} ]]; then
+      # gitx picked the account but has no token for it: only a fallback
+      # answer for that same account will do
+      if [[ ${mode} == after ]]; then
+        cred_fallback_for "${alias}" "${user}"
+      fi
+      return 0
+    fi
     log_register_secret "${token}"
     log_verbose "git credential for ${CRED_PROTOCOL}://${CRED_HOST}: account '${alias}'"
     printf 'username=%s\npassword=%s\n' "${user}" "${token}"

@@ -49,8 +49,9 @@ Required: `bash >= 3.2`, `git >= 2.30`, `jq`, `curl`, plus `gh` (GitHub accounts
 - **Provider CLIs are not bundled.** gh, glab and twg are only needed for providers in use; twg is proprietary and likely not in nixpkgs; and users usually already manage gh/glab themselves. The opt-in override `gitx.override { withGh = true; withGlab = true; }` bundles them.
 - **macOS Keychain:** always `/usr/bin/security` by absolute path, since it cannot come from Nix.
 - **Never write `/nix/store` paths into user config.**
-  - The credential helper is written as `!gitx credential` (resolved via PATH) and `core.sshCommand` uses `ssh`. Store paths would break after an upgrade plus garbage collection.
-  - `gitx doctor` checks that git's environment can find `gitx` (GUI apps often lack `~/.nix-profile/bin`) and flags any store paths in git or ssh config.
+  - The credential helper names gitx by a full path that survives upgrades, such as `!~/.nix-profile/bin/gitx credential`: the gitx on PATH, mapped from the store to the Nix profile that holds it. Tools such as Homebrew and GUI git clients run git with a minimal PATH that lacks `~/.nix-profile/bin`, so a bare `gitx` would leave git with no helper at all for gitx hosts (osxkeychain included, since the list is reset). Only when there is no such path does the helper fall back to `!gitx credential` through PATH. `core.sshCommand` uses `ssh`. Store paths would break after an upgrade plus garbage collection.
+  - Those tools also start gitx without the user's PATH, so gitx appends the usual homes of gh, glab and twg (the Nix profiles, `/opt/homebrew/bin`, `/usr/local/bin`) to its own PATH. Appended, never prepended: whatever the user's PATH finds wins, and doctor reports on the user's PATH, not gitx's.
+  - `gitx doctor` fails when the gitx that git runs is gone (`gitx git setup` rewrites the path), warns when git can only find gitx through PATH and GUI apps lack it, and flags any store paths in git or ssh config.
 - **Reproducible use from Nix dotfiles (v0.1.0):** see "Declarative mode" below.
 - **Dev shell:** `nix develop` provides shellcheck, shfmt, bats, jq, git, gh, glab, zsh and nixfmt. `nix flake check` runs lint (shellcheck, shfmt, nixfmt), the package build with its install check, and the full test suite.
 - **CI** still has a job on stock macOS `/bin/bash` 3.2, because Nix always provides bash 5 and would hide 3.2 incompatibilities.
@@ -278,8 +279,9 @@ Rules:
 - `erase` of a gitx token (the server rejected it) records the time for `gitx auth status` and prints a `gitx auth login <alias>` hint. A later `store` of the same token (git succeeded) clears it. gitx never deletes tokens on `erase`.
 
 **Existing helpers keep working ("live fallback"):**
-- The generated section is `helper =` (git's reset of the helper list) followed by `helper = !gitx credential`, so for gitx hosts git runs gitx alone.
+- The generated section is `helper =` (git's reset of the helper list) followed by `helper = !<full path>/gitx credential` (see "Never write `/nix/store` paths"), so for gitx hosts git runs gitx alone, whatever PATH git runs with.
 - On each request gitx reads the helper chain from git's config (`git config --get-regexp`, URLs matched by git's own `--get-urlmatch`), drops its own reset-plus-helper pair, and runs the helpers git would otherwise have run: `!cmd`, absolute paths, or `git credential-<name>`, through `sh`, with the original request on stdin. Helpers git still runs itself (e.g. from a repository's `.git/config`) are not run twice.
+- When gitx picks an account but cannot load its token (not logged in, or its CLI cannot run), the fallback helpers are asked for that account's username only, and an answer for any other user is dropped: osxkeychain may hold the same account's credential, but never answers as another account. A generic username (`oauth2`, `x-access-token`, ...) names no account, so such an account gets no fallback at all.
 - git calls `store` on every helper in the chain after a success, not only on the one that answered (verified). So gitx forwards `store` and `erase` to the fallback helpers only for credentials it did not serve. osxkeychain or GCM never keep a copy of a gitx token, and can therefore never answer later with another account's token.
 - `gitx.helperFallback` sets the order: `after` (default: fallback only when gitx has no answer), `before` (fallback first, gitx when they have none), `off`. Interactive setup asks once when other helpers exist.
 - No snapshot of the user's helpers is written anywhere, so changing helpers later needs no re-setup, and Nix store paths in Home Manager-generated helpers are never copied.
@@ -307,7 +309,7 @@ Rules:
 - core: bash, git >= 2.30, jq, curl, a valid configuration, private permissions on config, state and data.
 - providers in use: gh >= 2.40 (multiple accounts), glab, twg (warning only: needed for `gitx bb`).
 - credentials: a token for every account (presence only; `auth status` checks online), tokenFile problems with their reason, an OS keyring when one is needed.
-- git: managed config current and included (a Home Manager config without the include gets the `programs.git.includes` line), gitx first in the helper chain for every gitx host, the `gitx` on PATH is this program (not the GitX GUI's CLI), on macOS whether GUI apps (launchd PATH) can find it, and `/nix/store` paths in *mutable* git or ssh config (store files from Home Manager are fine).
+- git: managed config current and included (a Home Manager config without the include gets the `programs.git.includes` line), gitx first in the helper chain for every gitx host, the gitx that git runs still exists, the `gitx` on PATH is this program (not the GitX GUI's CLI), on macOS whether GUI apps (launchd PATH) can find it when git runs it by name, and `/nix/store` paths in *mutable* git or ssh config (store files from Home Manager are fine).
 - SSH keys of accounts and rules exist with mode 600; inside a repository, the account that applies and stale identity copies.
 
 ---

@@ -196,6 +196,58 @@ password=${GL_COMPANY}"
   assert_equal "$(record_log)" ""
 }
 
+@test "fallback: an account gitx picked but cannot load is never answered as another" {
+  gh_has_login github.com farid-acme "${GH_WORK}" active
+  stub_token "${GH_WORK}" farid-acme 1001 repo -
+  gitx account add github work --login farid-acme
+  wire_with_other_helper
+  # gh cannot run (a tool started git with a minimal PATH): no token for work
+  printf 'username=petya\npassword=%s\n' "${OTHER_TOKEN}" >"${STUB_STATE}/record.answer"
+  PATH=$(path_without gh) run --separate-stderr cred get protocol=https host=github.com
+  assert_success
+  assert_equal "${output}" ""
+  assert_contains "${stderr}" "a credential helper answered for 'petya', not 'work''s login 'farid-acme'; ignoring it"
+  # the other helper was asked for work's login only
+  assert_contains "$(record_log)" "get protocol=https host=github.com username=farid-acme"
+  # a credential the other helper holds for that same login is fine
+  printf 'username=farid-acme\npassword=%s\n' "${OTHER_TOKEN}" >"${STUB_STATE}/record.answer"
+  PATH=$(path_without gh) run --separate-stderr cred get protocol=https host=github.com
+  assert_equal "${output}" "username=farid-acme
+password=${OTHER_TOKEN}"
+}
+
+@test "git with a minimal PATH: gitx finds gh in the usual places, after PATH" {
+  gh_has_login github.com farid-acme "${GH_WORK}" active
+  stub_token "${GH_WORK}" farid-acme 1001 repo -
+  gitx account add github work --login farid-acme
+  gitx git setup --yes >/dev/null
+  mkdir -p "${BATS_TEST_TMPDIR}/usual"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "${GITX_ROOT}/test/stubs/gh" >"${BATS_TEST_TMPDIR}/usual/gh"
+  chmod +x "${BATS_TEST_TMPDIR}/usual/gh"
+  # neither gitx nor gh on git's PATH (as Homebrew runs git); gh in a usual place
+  minimal=$(PATH=$(path_without gh) path_without gitx)
+  run bash -c 'printf "protocol=https\nhost=github.com\n\n" | GITX_FALLBACK_PATH="$1" PATH="$2" GIT_TERMINAL_PROMPT=0 git credential fill' _ \
+    "${BATS_TEST_TMPDIR}/usual" "${minimal}"
+  assert_success
+  assert_contains "${output}" "username=farid-acme"
+  assert_contains "${output}" "password=${GH_WORK}"
+  # nowhere to be found: no answer, never another account
+  run bash -c 'printf "protocol=https\nhost=github.com\n\n" | PATH="$1" GIT_TERMINAL_PROMPT=0 git credential fill' _ "${minimal}"
+  assert_failure
+  refute_contains "${output}" "password="
+}
+
+@test "fallback: an account whose git username names no account gets no fallback" {
+  gitx account add gitlab company --no-login
+  wire_with_other_helper
+  printf 'username=oauth2\npassword=%s\n' "${OTHER_TOKEN}" >"${STUB_STATE}/record.answer"
+  run --separate-stderr cred get protocol=https host=gitlab.com
+  assert_success
+  assert_equal "${output}" ""
+  assert_contains "${stderr}" "gitx auth login company"
+  assert_equal "$(record_log)" ""
+}
+
 @test "fallback: gitx.helperFallback = before asks the other helpers first" {
   gitx account add gitlab company --with-token <<<"${GL_COMPANY}"
   wire_with_other_helper

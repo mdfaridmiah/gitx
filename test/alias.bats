@@ -41,7 +41,7 @@ gx() {
 	host = gitlab.com
 EOF
   run gx git setup --dry-run
-  assert_contains "${output}" "helper = !gitx credential"
+  assert_contains "${output}" "helper = !${BATS_TEST_TMPDIR}/bin/gitx credential"
   assert_contains "${output}" "# Regenerate with: gitx git setup"
   gx git setup --yes >/dev/null
   refute_contains "$(cat "${CFG_DIR}/git/gitconfig" "${HOME}/.gitconfig")" "gx"
