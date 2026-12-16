@@ -40,6 +40,8 @@ EX_INTERRUPTED=130
 
 # Global options, set once by cli_parse_args.
 OPT_ACCOUNT=""
+# Set when gitx runs as a launcher of gitx use (see main).
+GITX_LAUNCHED_AS=""
 OPT_JSON=0
 OPT_QUIET=0
 OPT_VERBOSE=0
@@ -56,7 +58,7 @@ REPLY=""
 # (git's "!gitx credential", ~/.config/gitx, gitx.* keys) stays "gitx".
 GITX_PROG="gitx"
 # Commands whose name follows the program name in user-facing text.
-GITX_SUBCOMMANDS="account|auth|host|provider|project|identity|ssh|git|gh|glab|bb|exec|config|doctor|completion|version|help|alias"
+GITX_SUBCOMMANDS="account|auth|host|provider|project|identity|ssh|git|gh|glab|bb|exec|config|doctor|completion|version|help|alias|use|shell"
 
 ###############################################################################
 # util_
@@ -1895,6 +1897,10 @@ provider_bitbucket_exec() {
       "set it with: gitx auth login ${alias} --email you@example.com"
   fi
   run_cleanup
+  if [[ ${GITX_LAUNCHED_AS:-} == twg ]]; then
+    # the twg launcher of gitx use: twg's own command line
+    TWG_BBC_TOKEN=${token} TWG_USER=${email} exec twg "$@"
+  fi
   TWG_BBC_TOKEN=${token} TWG_USER=${email} exec twg bitbucket "$@"
 }
 
@@ -2124,6 +2130,11 @@ auth__status_one() {
 
 # Context (inputs). Filled by resolve_gather or directly by tests/helpers.
 RES_EXPLICIT=""
+# 1 when RES_EXPLICIT comes from the environment (GITX_ACCOUNT, or a
+# terminal's account for one source, see gitx use): it applies where it fits
+# and is skipped elsewhere, unlike --account. RES_EXPLICIT_VAR names it.
+RES_EXPLICIT_ENV=0
+RES_EXPLICIT_VAR=""
 RES_BINDING=""
 RES_CWD=""
 RES_IN_REPO=0
@@ -2142,11 +2153,37 @@ RES_CANDIDATES=""
 RES_ERROR=""
 RES_HINT=""
 
+# resolve_reset [<source>]: <source> is what asks (gh, glab, bb or git, the
+# default): --account, then GITX_ACCOUNT (set by gitx exec for its command, so
+# it beats the terminal's choice), then the terminal's account for <source>.
 resolve_reset() {
-  RES_EXPLICIT=${OPT_ACCOUNT:-${GITX_ACCOUNT:-}}
+  use__var "${1:-git}"
+  RES_EXPLICIT_ENV=0
+  RES_EXPLICIT_VAR=""
+  if [[ -n ${OPT_ACCOUNT} ]]; then
+    RES_EXPLICIT=${OPT_ACCOUNT}
+  elif [[ -n ${GITX_ACCOUNT:-} ]]; then
+    RES_EXPLICIT=${GITX_ACCOUNT} RES_EXPLICIT_ENV=1 RES_EXPLICIT_VAR=GITX_ACCOUNT
+  else
+    RES_EXPLICIT=${!REPLY:-}
+    if [[ -n ${RES_EXPLICIT} ]]; then
+      RES_EXPLICIT_ENV=1 RES_EXPLICIT_VAR=${REPLY}
+    fi
+  fi
   RES_BINDING="" RES_IN_REPO=0 RES_REMOTE="" RES_REMOTE_URL="" RES_REMOTE_CONFLICT=""
   RES_HOST="" RES_OWNER="" RES_URL_USER="" RES_PROVIDER=""
   RES_CWD=$(pwd -P)
+}
+
+# Why an account from the environment applies, in REPLY.
+resolve__explicit_reason() {
+  case ${RES_EXPLICIT_VAR} in
+    GITX_ACCOUNT) REPLY="GITX_ACCOUNT" ;;
+    *)
+      use__label_of_var "${RES_EXPLICIT_VAR}"
+      REPLY="this terminal's account for ${REPLY} (${RES_EXPLICIT_VAR})"
+      ;;
+  esac
 }
 
 # Choose the remote that the current operation targets (sets RES_REMOTE*).
@@ -2201,7 +2238,7 @@ resolve__pick_remote() {
 # Fill the resolution context from the current directory.
 resolve_gather() {
   local explicit_remote=${1:-}
-  resolve_reset
+  resolve_reset "${2:-git}"
   if ! git_in_worktree; then
     return 0
   fi
@@ -2290,19 +2327,26 @@ resolve_account() {
     alias=${REPLY}
     host=$(cfg_get "account.${alias}.host")
     if ! resolve__provider_ok "${alias}"; then
-      resolve__fail "account '${alias}' is a $(provider_title "$(account_provider "${alias}")") account; this command needs $(provider_title "${RES_PROVIDER}")"
-      return "${EX_USAGE}"
-    fi
-    if [[ -n ${target} ]] && ! account_serves_host "${alias}" "${target}"; then
-      if [[ ${mode} == helper ]]; then
-        log_debug "GITX_ACCOUNT=${alias} does not serve ${target}; ignored"
+      if ((RES_EXPLICIT_ENV == 0)); then
+        resolve__fail "account '${alias}' is a $(provider_title "$(account_provider "${alias}")") account; this command needs $(provider_title "${RES_PROVIDER}")"
+        return "${EX_USAGE}"
+      fi
+      log_verbose "${RES_EXPLICIT_VAR}=${alias} is not a $(provider_title "${RES_PROVIDER}") account; ignored"
+    elif [[ -n ${target} ]] && ! account_serves_host "${alias}" "${target}"; then
+      if [[ ${mode} == helper ]] || ((RES_EXPLICIT_ENV)); then
+        log_verbose "${RES_EXPLICIT_VAR:-account}=${alias} does not serve ${target}; ignored"
       else
         resolve__fail "account '${alias}' is for ${host}, but this repository's remote is on ${target}"
         return "${EX_USAGE}"
       fi
     else
       RES_ALIAS=${alias}
-      RES_REASON="explicit --account / GITX_ACCOUNT"
+      if ((RES_EXPLICIT_ENV)); then
+        resolve__explicit_reason
+        RES_REASON=${REPLY}
+      else
+        RES_REASON="explicit --account"
+      fi
       return 0
     fi
   fi
@@ -3181,12 +3225,13 @@ gitcfg_refresh() {
   fi
 }
 
-# Append the include block to the user's config, after a backup. Records what
-# was appended, so rollback can remove exactly that.
-gitcfg__add_include() {
-  local target=$1 lead="" created=false backup="" state block
-  gitcfg__block
-  block=${REPLY}
+# --- blocks gitx adds to the user's files (~/.gitconfig, ~/.zshrc) -------------
+
+# block_append <file> <block> <state>: append <block> (ending in a newline) to
+# <file> after a backup, and record in <state> what was appended, so
+# block_remove can take exactly that out again.
+block_append() {
+  local target=$1 block=$2 state=$3 lead="" created=false backup=""
   if [[ -e ${target} ]]; then
     backup=$(cfg__backup "${target}") || die "${EX_ERROR}" "could not back up ${target}"
     if [[ -s ${target} ]]; then
@@ -3200,11 +3245,10 @@ gitcfg__add_include() {
     mkdir -p -- "$(dirname -- "${target}")"
   fi
   printf '%s%s' "${lead}" "${block}" >>"${target}"
-  state=$(gitcfg__state_file)
   mkdir -p -- "$(dirname -- "${state}")"
   rm -f -- "${state}"
   git config --file "${state}" setup.file "${target}"
-  git config --file "${state}" setup.include "$(gitcfg_include_path)"
+  git config --file "${state}" setup.block "${block}"
   git config --file "${state}" setup.lead "${#lead}"
   git config --file "${state}" setup.created "${created}"
   git config --file "${state}" setup.backup "${backup}"
@@ -3213,21 +3257,20 @@ gitcfg__add_include() {
   fi
 }
 
-# Remove the include block that setup appended (exactly the bytes it added
-# when they are still at the end of the file).
-gitcfg__remove_include() {
-  local state target lead created include block full size blen esc tmp
-  state=$(gitcfg__state_file)
+# block_remove <state> <what>: remove the block recorded in <state> from its
+# file: exactly the bytes block_append added when they are still at the end,
+# otherwise the block's lines wherever they are (the user edited the file).
+# <what> names the block in messages.
+block_remove() {
+  local state=$1 what=$2 target lead created block full size blen tmp
   target=$(git config --file "${state}" --get setup.file 2>/dev/null || true)
-  if [[ -z ${target} || ! -f ${target} ]]; then
+  block=$(git config --file "${state}" --get setup.block 2>/dev/null || true)
+  if [[ -z ${target} || -z ${block} || ! -f ${target} ]]; then
     return 0
   fi
+  block+=$'\n'
   lead=$(git config --file "${state}" --get setup.lead 2>/dev/null || printf '0')
   created=$(git config --file "${state}" --get setup.created 2>/dev/null || printf 'false')
-  include=$(git config --file "${state}" --get setup.include 2>/dev/null || gitcfg_include_path)
-  esc=${include//\\/\\\\}
-  esc=${esc//\"/\\\"}
-  block="${GITCFG_MARKER}"$'\n''[include]'$'\n'$'\t''path = "'"${esc}"'"'$'\n'
   full=${block}
   if [[ ${lead} == 1 ]]; then
     full=$'\n'${block}
@@ -3235,25 +3278,29 @@ gitcfg__remove_include() {
     full=$'\n\n'${block}
   fi
   run_tmpdir
-  tmp="${GITX_TMPDIR}/gitconfig-rollback"
+  tmp="${GITX_TMPDIR}/block-remove"
   size=$(wc -c <"${target}" | tr -d ' ')
   blen=$(printf '%s' "${full}" | wc -c | tr -d ' ')
   cfg__backup "${target}" >/dev/null || die "${EX_ERROR}" "could not back up ${target}"
   if ((size >= blen)) && tail -c "${blen}" -- "${target}" | cmp -s - <(printf '%s' "${full}"); then
-    # The block is still at the end: cut exactly the bytes setup appended.
-    head -c "$((size - blen))" -- "${target}" >"${tmp}"
-  elif grep -qxF -- "${GITCFG_MARKER}" "${target}"; then
-    # The user edited the file after setup: drop just the three block lines.
-    GITX_M=${GITCFG_MARKER} GITX_P=$'\t''path = "'"${esc}"'"' awk '
-      function flush() { if (st >= 1) print h1; if (st == 2) print h2; st = 0 }
-      st == 2 && $0 == ENVIRON["GITX_P"] { st = 0; next }
-      st == 1 && $0 == "[include]" { h2 = $0; st = 2; next }
-      st > 0 { flush() }
-      $0 == ENVIRON["GITX_M"] { h1 = $0; st = 1; next }
-      { print }
-      END { flush() }' "${target}" >"${tmp}"
-  else
-    log_warn "the gitx include block is no longer in $(util_tilde "${target}"); leaving the file as it is"
+    # BSD head rejects -c 0
+    if ((size > blen)); then
+      head -c "$((size - blen))" -- "${target}" >"${tmp}"
+    else
+      : >"${tmp}"
+    fi
+  elif ! GITX_B=${block%$'\n'} awk '
+      BEGIN { n = split(ENVIRON["GITX_B"], b, "\n") }
+      { line[NR] = $0 }
+      END {
+        for (i = 1; i + n - 1 <= NR && !at; i++) {
+          for (j = 1; j <= n && line[i + j - 1] == b[j]; j++) {}
+          if (j > n) at = i
+        }
+        if (!at) exit 1
+        for (i = 1; i <= NR; i++) if (i < at || i >= at + n) print line[i]
+      }' "${target}" >"${tmp}"; then
+    log_warn "the ${what} is no longer in $(util_tilde "${target}"); leaving the file as it is"
     return 0
   fi
   cat -- "${tmp}" >"${target}"
@@ -3261,8 +3308,18 @@ gitcfg__remove_include() {
     rm -f -- "${target}"
     log_info "removed $(util_tilde "${target}") (gitx had created it)"
   else
-    log_info "removed the gitx include block from $(util_tilde "${target}")"
+    log_info "removed the ${what} from $(util_tilde "${target}")"
   fi
+}
+
+# Append the include block to the user's git config.
+gitcfg__add_include() {
+  gitcfg__block
+  block_append "$1" "${REPLY}" "$(gitcfg__state_file)"
+}
+
+gitcfg__remove_include() {
+  block_remove "$(gitcfg__state_file)" "gitx include block"
 }
 
 # Fill CRED_* for one of gitx's credential URLs, for status displays.
@@ -3543,6 +3600,48 @@ ssh_fingerprint() {
   out=$(ssh-keygen -l -f "$1" 2>/dev/null || true)
   out=${out#* }
   printf '%s\n' "${out%% *}"
+}
+
+# ssh_shadowing_keys <alias>: keys that ssh offers before the account's own
+# key on its host, one per line (~ paths). ssh tries every key ssh-agent holds
+# before the files given with -i, IdentitiesOnly included, so a key that the
+# user's ssh config gives that host (IdentityFile) and the agent holds wins,
+# and the host may sign in another account.
+ssh_shadowing_keys() {
+  local alias=$1 key abs own fps opt file fp
+  local -a args=(-G -i)
+  key=$(cfg_get "account.${alias}.sshkey" "")
+  if [[ -z ${key} || -z ${SSH_AUTH_SOCK:-} ]] || ! util_has_cmd ssh; then
+    return 0
+  fi
+  fps=$(ssh-add -l 2>/dev/null) || return 0
+  abs=$(util_expand_home "${key}")
+  own=$(ssh_fingerprint "${abs}")
+  ssh_endpoint "${alias}"
+  args+=("${abs}" -o IdentitiesOnly=yes)
+  if [[ -n ${SSH_PORT} ]]; then
+    args+=(-p "${SSH_PORT}")
+  fi
+  # shellcheck disable=SC2029 # ssh -G only prints the configuration
+  while read -r opt file; do
+    if [[ ${opt} != identityfile ]]; then
+      continue
+    fi
+    file=$(util_expand_home "${file}")
+    if [[ ${file} == "${abs}" || ! -f ${file} ]]; then
+      continue
+    fi
+    fp=$(ssh_fingerprint "${file}")
+    if [[ -n ${fp} && ${fp} != "${own}" && ${fps} == *" ${fp} "* ]]; then
+      util_tilde "${file}"
+    fi
+  done < <(ssh "${args[@]}" "git@${REPLY}" 2>/dev/null </dev/null || true)
+}
+
+# The hint for keys that shadow an account's key (ssh_shadowing_keys).
+ssh_shadowing_hint() {
+  local first=${1%%$'\n'*}
+  printf 'remove that IdentityFile line from your ssh config (gitx picks the key per account), or the key from ssh-agent: ssh-add -d %s\n' "${first}"
 }
 
 # ssh_set_account_key <alias> <key>: record the account's key and update
@@ -4609,18 +4708,47 @@ cmd_provider_show() {
   } | out_table
 }
 
+# True for gh commands that manage gh's own logins (gh refuses them while a
+# token is in its environment).
+passthrough__gh_own_logins() {
+  [[ ${1:-} == auth ]] || return 1
+  case ${2:-} in
+    login | logout | switch | refresh | setup-git) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # gitx gh|glab|bb ...: run the provider CLI as the account that applies here.
 cmd_passthrough() {
-  local kind=$1 token=""
+  local kind=$1 token="" source
   shift
-  cfg_ready
-  resolve_gather ""
-  RES_PROVIDER=${kind}
-  if [[ -n ${RES_EXPLICIT} ]]; then
-    # An explicit account is about the command, not this repository's remote.
-    RES_HOST="" RES_OWNER="" RES_URL_USER="" RES_BINDING="" RES_REMOTE_CONFLICT=""
+  if [[ ${kind} == github ]] && passthrough__gh_own_logins "$@"; then
+    # gh manages its own logins; a token in its environment would block that.
+    run_require gh "GitHub accounts use the GitHub CLI"
+    run_cleanup
+    exec gh "$@"
   fi
-  resolve_or_die cli
+  cfg_ready
+  use__source_of "${kind}"
+  source=${REPLY}
+  resolve_reset "${source}"
+  RES_PROVIDER=${kind}
+  if [[ -n ${RES_EXPLICIT} ]] && account_find "${RES_EXPLICIT}" && resolve__provider_ok "${REPLY}"; then
+    # An explicit account is about the command, not this repository's remote,
+    # so the repository is not even looked at (this runs for every gh call in
+    # a terminal that uses an account).
+    RES_ALIAS=${REPLY}
+    if ((RES_EXPLICIT_ENV)); then
+      resolve__explicit_reason
+    else
+      REPLY="explicit --account"
+    fi
+    log_verbose "using account '${RES_ALIAS}' (${REPLY})"
+  else
+    resolve_gather "" "${source}"
+    RES_PROVIDER=${kind}
+    resolve_or_die cli
+  fi
   if ! secret_get "${RES_ALIAS}" token; then
     die "${EX_AUTH}" "no credential stored for '${RES_ALIAS}'" "log in with: gitx auth login ${RES_ALIAS}"
   fi
@@ -5504,7 +5632,8 @@ cmd_ssh() {
   fi
   case ${sub} in
     keygen) cmd_ssh_keygen "$@" ;;
-    use) cmd_ssh_use "$@" ;;
+    key) cmd_ssh_key "$@" ;;
+    command) cmd_ssh_command "$@" ;;
     list | ls) cmd_ssh_list "$@" ;;
     test) cmd_ssh_test "$@" ;;
     "" | help) cli_help ssh ;;
@@ -5557,7 +5686,7 @@ cmd_ssh_keygen() {
   abs=$(util_expand_home "${key}")
   if [[ -e ${abs} || -e ${abs}.pub ]]; then
     die "${EX_USAGE}" "${key} already exists; gitx never overwrites keys" \
-      "use it with: gitx ssh use ${alias} ${key} (or pick another --path)"
+      "use it with: gitx ssh key ${alias} ${key} (or pick another --path)"
   fi
   if util_in_nix_store "${abs}"; then
     die "${EX_USAGE}" "an SSH key must not live in the Nix store (it is world-readable)"
@@ -5599,12 +5728,12 @@ cmd_ssh_keygen() {
       --argjson uploaded "${upload}" '{sshKey: {account: $alias, path: $key, fingerprint: $fp, uploaded: ($uploaded == 1)}}')"
 }
 
-cmd_ssh_use() {
+cmd_ssh_key() {
   local alias="" path="" key abs mode upload=0
   while (($# > 0)); do
     case $1 in
       --upload) upload=1 ;;
-      -*) die "${EX_USAGE}" "unknown flag '$1' for ssh use" ;;
+      -*) die "${EX_USAGE}" "unknown flag '$1' for ssh key" ;;
       *)
         if [[ -z ${alias} ]]; then
           alias=$1
@@ -5618,7 +5747,7 @@ cmd_ssh_use() {
     shift
   done
   if [[ -z ${alias} || -z ${path} ]]; then
-    die "${EX_USAGE}" "usage: gitx ssh use <alias> <private-key-file> [--upload]"
+    die "${EX_USAGE}" "usage: gitx ssh key <alias> <private-key-file> [--upload]"
   fi
   cfg_ready
   cmd__account_arg "${alias}"
@@ -5716,7 +5845,7 @@ cmd_ssh_list() {
 # gitx ssh test [alias]: authenticate with the account's key and check that
 # the provider greets the expected user.
 cmd_ssh_test() {
-  local alias=${1:-} host key abs out rc=0 who="" login expected shown
+  local alias=${1:-} host key abs out rc=0 who="" login expected shown shadow
   local -a sshcmd
   if (($# > 1)); then
     die "${EX_USAGE}" "usage: gitx ssh test [alias]"
@@ -5742,7 +5871,7 @@ cmd_ssh_test() {
     abs=$(util_expand_home "${key}")
     if [[ ! -f ${abs} ]]; then
       die "${EX_NOTFOUND}" "account '${alias}' uses ${key}, which does not exist" \
-        "create it with: gitx ssh keygen ${alias}, or pick another with: gitx ssh use ${alias} <key>"
+        "create it with: gitx ssh keygen ${alias}, or pick another with: gitx ssh key ${alias} <key>"
     fi
     sshcmd+=(-i "${abs}" -o IdentitiesOnly=yes)
   fi
@@ -5768,7 +5897,7 @@ cmd_ssh_test() {
     case ${out} in
       *"Permission denied"*)
         die "${EX_AUTH}" "${host} rejected ${expected} for '${alias}'" \
-          "add the public key at $(ssh_settings_url "${alias}")$([[ -n ${key} ]] && printf ' (or: gitx ssh use %s %s --upload)' "${alias}" "${key}")"
+          "add the public key at $(ssh_settings_url "${alias}")$([[ -n ${key} ]] && printf ' (or: gitx ssh key %s %s --upload)' "${alias}" "${key}")"
         ;;
       *"Host key verification failed"* | *"REMOTE HOST IDENTIFICATION HAS CHANGED"*)
         die "${EX_AUTH}" "ssh does not trust ${host}'s host key" \
@@ -5778,8 +5907,13 @@ cmd_ssh_test() {
     esac
   fi
   if [[ ${who} != "?" && -n ${login} && $(util_lower "${who}") != "$(util_lower "${login}")" ]]; then
+    shadow=$(ssh_shadowing_keys "${alias}")
+    if [[ -n ${shadow} ]]; then
+      die "${EX_AUTH}" "${host} signs in as '${who}', not '${login}': ssh offered $(util_join_lines "${shadow}") (held by ssh-agent and given to ${host} by your ssh config) before ${key}" \
+        "$(ssh_shadowing_hint "${shadow}")"
+    fi
     die "${EX_AUTH}" "${expected} signs in to ${host} as '${who}', but account '${alias}' is '${login}'" \
-      "use the key that belongs to ${login}: gitx ssh use ${alias} <key>"
+      "use the key that belongs to ${login}: gitx ssh key ${alias} <key>"
   fi
   shown=${who}
   if [[ ${shown} == "?" ]]; then
@@ -5799,6 +5933,7 @@ cmd_git() {
   case ${sub} in
     setup) cmd_git_setup "$@" ;;
     status) cmd_git_status "$@" ;;
+    use) cmd_use git "$@" ;;
     rollback) cmd_git_rollback "$@" ;;
     "" | help) cli_help git ;;
     *) die "${EX_USAGE}" "unknown git command '${sub}'" "run: gitx help git" ;;
@@ -6406,7 +6541,7 @@ doc__aliases() {
 }
 
 doc_ssh() {
-  local name key abs mode any=0
+  local name key abs mode any=0 shadow
   while IFS=$'\t' read -r name key; do
     [[ -n ${name} ]] || continue
     any=1
@@ -6418,6 +6553,9 @@ doc_ssh() {
     mode=$(util_file_mode "${abs}" || printf '600')
     if ((8#${mode} & 8#077)); then
       doc_add ssh fail "${name}" "${key} has mode ${mode}; ssh refuses it" "chmod 600 ${key}"
+    elif [[ ${name} == account\ * ]] && shadow=$(ssh_shadowing_keys "${name#account }") && [[ -n ${shadow} ]]; then
+      doc_add ssh warn "${name}" "ssh offers $(util_join_lines "${shadow}") before ${key}: ssh-agent holds it and your ssh config gives it to the same host" \
+        "$(ssh_shadowing_hint "${shadow}")"
     else
       doc_add ssh ok "${name}" "${key}"
     fi
@@ -6731,7 +6869,7 @@ cmd_alias_add() {
   cfg_invalidate
   cfg_ready
   alias__warn_path "${dir}" "'${name}' is"
-  out_done "added alias '${name}' ($(util_tilde "${link}") -> $(util_tilde "${target}")); reload completion: eval \"\$(gitx completion bash)\" or zsh" \
+  out_done "added alias '${name}' ($(util_tilde "${link}") -> $(util_tilde "${target}")); open a new terminal for its completion" \
     "$(jq -cn --arg name "${name}" --arg link "${link}" --arg target "${target}" '{added: {alias: $name, link: $link, target: $target}}')"
 }
 
@@ -6900,7 +7038,7 @@ cmd_alias_sync() {
       printf '%s\n' "${REPLY}"
     fi
     if ((n_changed > 0)); then
-      log_info "reload completion: eval \"\$(gitx completion bash)\" or zsh"
+      log_info "open a new terminal for the completion of new names"
     elif ((n_failed == 0 && n_ok == 0)); then
       log_info "no aliases configured (add one with: gitx alias add gx)"
     elif ((n_failed == 0)); then
@@ -6908,6 +7046,733 @@ cmd_alias_sync() {
     fi
   fi
   return "${rc}"
+}
+
+# --- gitx use, gitx shell: an account per terminal ------------------------------
+
+# `gitx <source> use <account>` makes one terminal use an account for one
+# source: gh, glab or bb (twg) run as it through a launcher that gitx puts
+# first on that terminal's PATH; git uses it for HTTPS credentials
+# (GITX_GIT_ACCOUNT), SSH (core.sshCommand) and commits (the account's
+# identity), through GIT_CONFIG_* entries. Plain `gitx use` shows them all and
+# `gitx use --off` drops them all. The token never enters the terminal's
+# environment: each launcher asks gitx for it, for that one call. A command
+# cannot change the shell it runs in, so the shell integration (gitx shell
+# init) runs these commands and evaluates the shell code they print on fd 3.
+
+SHELL_MARK_BEGIN="# >>> gitx shell integration (remove with: gitx shell rollback) >>>"
+SHELL_MARK_END="# <<< gitx shell integration <<<"
+SHELLS="zsh bash"
+USE_SOURCES="gh glab bb git"
+
+# The variable that holds a terminal's account for a source (REPLY).
+use__var() {
+  case $1 in
+    gh) REPLY=GITX_GH_ACCOUNT ;;
+    glab) REPLY=GITX_GLAB_ACCOUNT ;;
+    bb) REPLY=GITX_BB_ACCOUNT ;;
+    *) REPLY=GITX_GIT_ACCOUNT ;;
+  esac
+}
+
+# What a source runs, for messages (REPLY): bb runs twg.
+use__label() {
+  case $1 in
+    bb) REPLY=twg ;;
+    *) REPLY=$1 ;;
+  esac
+}
+
+# The label of the source a variable belongs to (REPLY).
+use__label_of_var() {
+  case $1 in
+    GITX_GH_ACCOUNT) REPLY=gh ;;
+    GITX_GLAB_ACCOUNT) REPLY=glab ;;
+    GITX_BB_ACCOUNT) REPLY=twg ;;
+    *) REPLY=git ;;
+  esac
+}
+
+# The provider a source's CLI is for (REPLY; empty for git).
+use__provider() {
+  case $1 in
+    gh) REPLY=github ;;
+    glab) REPLY=gitlab ;;
+    bb) REPLY=bitbucket ;;
+    *) REPLY="" ;;
+  esac
+}
+
+# The source for a provider's CLI (REPLY; empty when it has none).
+use__source_of() {
+  case $1 in
+    github) REPLY=gh ;;
+    gitlab) REPLY=glab ;;
+    bitbucket) REPLY=bb ;;
+    *) REPLY="" ;;
+  esac
+}
+
+# "a", "a and b", "a, b and c" from words (REPLY).
+use__join() {
+  local word n=$# i=0
+  REPLY=""
+  for word in "$@"; do
+    i=$((i + 1))
+    if ((i == 1)); then
+      REPLY=${word}
+    elif ((i == n)); then
+      REPLY+=" and ${word}"
+    else
+      REPLY+=", ${word}"
+    fi
+  done
+}
+
+# shell_strip_path <path>: <path> without gitx's launcher directories, in
+# REPLY. gitx strips them from its own PATH first thing, so the gh it runs is
+# never a launcher that would run gitx again.
+shell_strip_path() {
+  local root="${GITX_STATE_DIR}/shims/" left=$1 entry out="" first=1
+  REPLY=$1
+  if [[ ${left} != *"${root}"* ]]; then
+    return 0
+  fi
+  while :; do
+    entry=${left%%:*}
+    if [[ ${entry} != "${root}"* ]]; then
+      if ((first)); then
+        out=${entry}
+        first=0
+      else
+        out+=":${entry}"
+      fi
+    fi
+    if [[ ${left} != *:* ]]; then
+      break
+    fi
+    left=${left#*:}
+  done
+  REPLY=${out}
+}
+
+# shell__path_without <path> <dir>: <path> without the entry <dir>, in REPLY.
+shell__path_without() {
+  local left=$1 entry out="" first=1
+  REPLY=$1
+  if [[ ":${left}:" != *":$2:"* ]]; then
+    return 0
+  fi
+  while :; do
+    entry=${left%%:*}
+    if [[ ${entry} != "$2" ]]; then
+      if ((first)); then
+        out=${entry}
+        first=0
+      else
+        out+=":${entry}"
+      fi
+    fi
+    if [[ ${left} != *:* ]]; then
+      break
+    fi
+    left=${left#*:}
+  done
+  REPLY=${out}
+}
+
+# Single-quoted for any POSIX shell.
+shell__quote() {
+  local q="'\\''"
+  REPLY="'${1//\'/${q}}'"
+}
+
+# shell__write_launcher <dir> <name> <what it does> <command>: write the sh
+# launcher shims/<dir>/<name> when it differs; REPLY = its file. A launcher
+# runs `gitx` from PATH, so it keeps working when gitx is upgraded or moved.
+shell__write_launcher() {
+  local dir="${GITX_STATE_DIR}/shims/$1" file content
+  file="${dir}/$2"
+  content="#!/bin/sh"$'\n'"# Generated by gitx for 'gitx use': $3."$'\n'"$4"
+  if [[ ! -x ${file} || $(cat -- "${file}" 2>/dev/null || true) != "${content}" ]]; then
+    if ! { mkdir -p -- "${dir}" && printf '%s\n' "${content}" >"${file}.tmp.$$" \
+      && chmod 700 "${file}.tmp.$$" && mv -f -- "${file}.tmp.$$" "${file}"; }; then
+      rm -f -- "${file}.tmp.$$"
+      die "${EX_ERROR}" "could not write $(util_tilde "${file}")"
+    fi
+  fi
+  REPLY=${file}
+}
+
+# shell__launcher <provider>: write the launcher of the provider's CLI and set
+# REPLY to its directory.
+shell__launcher() {
+  local tool run
+  case $1 in
+    github) tool=gh run='exec gitx gh "$@"' ;;
+    gitlab) tool=glab run='exec gitx glab "$@"' ;;
+    # twg itself, not `twg bitbucket` like gitx bb
+    bitbucket) tool=twg run='GITX_LAUNCHED=twg exec gitx bb "$@"' ;;
+    *) return 1 ;;
+  esac
+  shell__write_launcher "$1" "${tool}" "runs ${tool} as this terminal's account" "${run}"
+  REPLY=${REPLY%/*}
+}
+
+# The CLI a provider's launcher stands for.
+shell__tool() {
+  case $1 in
+    github) printf 'gh\n' ;;
+    gitlab) printf 'glab\n' ;;
+    bitbucket) printf 'twg\n' ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+USE_CODE=""
+USE_IDENT=""
+USE_SSHKEY=""
+
+# use__git <alias>: shell code (appended to USE_CODE) that makes git in this
+# terminal use the account, or go back to normal with an empty <alias>: take
+# back the GIT_CONFIG_* entries an earlier `gitx use` added, keeping the
+# user's own, then add the account's identity and SSH command. Sets USE_IDENT
+# and USE_SSHKEY to what git uses now.
+use__git() {
+  local alias=$1 base=0 count=0 i ident="" key="" v k value q shadow origin helpers
+  USE_IDENT="" USE_SSHKEY=""
+  if [[ ${GITX_SHELL_CONFIG:-} =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+    base=${BASH_REMATCH[1]}
+    count=${BASH_REMATCH[2]}
+    for ((i = base; i < base + count; i++)); do
+      USE_CODE+="unset GIT_CONFIG_KEY_${i} GIT_CONFIG_VALUE_${i}"$'\n'
+    done
+    if ((base == 0)); then
+      USE_CODE+="unset GIT_CONFIG_COUNT"$'\n'
+    else
+      USE_CODE+="export GIT_CONFIG_COUNT=${base}"$'\n'
+    fi
+  elif [[ ${GIT_CONFIG_COUNT:-0} =~ ^[0-9]+$ ]]; then
+    base=${GIT_CONFIG_COUNT:-0}
+  else
+    base=-1
+  fi
+  if [[ -z ${alias} ]]; then
+    USE_CODE+="unset GITX_GIT_ACCOUNT GITX_SHELL_CONFIG"$'\n'
+    return 0
+  fi
+  shell__quote "${alias}"
+  USE_CODE+="export GITX_GIT_ACCOUNT=${REPLY}"$'\n'
+  origin=$(cred_origin "$(host_web_url "$(cfg_get "account.${alias}.host")")")
+  if [[ -n ${origin} ]]; then
+    gitcfg__chain_for "${origin}"
+    if ((CRED_GITX == 0)); then
+      helpers=$(util_join_lines "$(printf '%s\n' ${CRED_ACTUAL[@]+"${CRED_ACTUAL[@]}"})")
+      log_warn "git asks ${helpers:-no credential helper} for ${origin}, not gitx, so git over HTTPS does not use '${alias}' yet"
+      printf '  hint: %s\n' "wire git once with: gitx git setup" >&2
+    fi
+  fi
+
+  ident=$(cfg_get "account.${alias}.identity" "")
+  if [[ -n ${ident} ]] && ! cfg_subsection_source identity "${ident}" >/dev/null; then
+    log_warn "account '${alias}' names identity '${ident}', which does not exist; commits keep your usual identity"
+    ident=""
+  fi
+  key=$(cfg_get "account.${alias}.sshkey" "")
+  if [[ -n ${ident} || -n ${key} ]]; then
+    v=$(doc__version git --version)
+    if ((base < 0)); then
+      log_warn "GIT_CONFIG_COUNT is not a number; git keeps your usual identity and SSH key here"
+      ident="" key=""
+    elif [[ -n ${v} ]] && ! util_version_ge "${v}" 2.31; then
+      log_warn "git keeps your usual identity and SSH key here: that needs git 2.31 or newer (you have ${v})"
+      ident="" key=""
+    fi
+  fi
+  i=${base}
+  if [[ -n ${ident} ]]; then
+    while IFS=$'\t' read -r k value; do
+      shell__quote "${k}"
+      q=${REPLY}
+      shell__quote "${value}"
+      USE_CODE+="export GIT_CONFIG_KEY_${i}=${q} GIT_CONFIG_VALUE_${i}=${REPLY}"$'\n'
+      i=$((i + 1))
+    done < <(project__identity_values "${ident}")
+    USE_IDENT=${ident}
+  fi
+  if [[ -n ${key} ]]; then
+    # Named ssh, so git passes it OpenSSH's options (port, protocol).
+    # shellcheck disable=SC2016 # the launcher's own code
+    shell__write_launcher git ssh "git's SSH command, with the key of this terminal's account for git" \
+      'cmd=$(gitx ssh command "$@") || cmd=ssh'$'\n''exec sh -c "$cmd \"\$@\"" "$cmd" "$@"'
+    shell__quote "$(util_shell_quote "${REPLY}")"
+    USE_CODE+="export GIT_CONFIG_KEY_${i}=core.sshCommand GIT_CONFIG_VALUE_${i}=${REPLY}"$'\n'
+    i=$((i + 1))
+    USE_SSHKEY=${key}
+    if [[ -n ${GIT_SSH_COMMAND:-} ]]; then
+      log_warn "GIT_SSH_COMMAND is set in this terminal, so git's SSH does not use '${alias}''s key"
+    fi
+    shadow=$(ssh_shadowing_keys "${alias}")
+    if [[ -n ${shadow} ]]; then
+      log_warn "ssh offers $(util_join_lines "${shadow}") before ${key} (ssh-agent holds it and your ssh config gives it to the same host), so SSH may sign in as another account"
+      printf '  hint: %s\n' "$(ssh_shadowing_hint "${shadow}")" >&2
+    fi
+  fi
+  if ((i > base)); then
+    USE_CODE+="export GIT_CONFIG_COUNT=${i} GITX_SHELL_CONFIG='${base} $((i - base))'"$'\n'
+  else
+    USE_CODE+="unset GITX_SHELL_CONFIG"$'\n'
+  fi
+}
+
+# What this terminal uses, for `gitx [<source>] use` without an account.
+use__status() {
+  local source=$1 s value accounts="" same="" mixed=0
+  local -a parts=() labels=()
+  if [[ -n ${source} ]]; then
+    use__var "${source}"
+    value=${!REPLY:-}
+    use__label "${source}"
+    if [[ -n ${value} ]]; then
+      log_info "${REPLY} in this terminal $([[ ${source} == git ]] && printf uses || printf 'runs as') '${value}' (back to normal with: gitx ${source} use --off)"
+    else
+      log_info "${REPLY} in this terminal works as usual (pick an account with: gitx ${source} use <account>)"
+    fi
+    return 0
+  fi
+  for s in ${USE_SOURCES}; do
+    use__var "${s}"
+    value=${!REPLY:-}
+    if [[ -z ${value} ]]; then
+      continue
+    fi
+    use__label "${s}"
+    labels+=("${REPLY}")
+    parts+=("'${value}' for ${REPLY}")
+    if [[ -z ${accounts} ]]; then
+      accounts=${value}
+    elif [[ ${value} != "${accounts}" ]]; then
+      mixed=1
+    fi
+  done
+  if ((${#parts[@]} == 0)); then
+    log_info "this terminal uses no gitx account: gh, glab and git work as usual (pick one with: gitx <source> use <account>)"
+    return 0
+  fi
+  if ((mixed)); then
+    use__join "${parts[@]}"
+  else
+    use__join "${labels[@]}"
+    same="'${accounts}' for ${REPLY}"
+    REPLY=${same}
+  fi
+  log_info "this terminal uses ${REPLY} (back to normal with: gitx use --off)"
+}
+
+# gitx [<source>] use [<account> | --off]. <source> is gh, glab, bb or git;
+# without one, only the status and --off (every source). Prints shell code on fd 3 for the shell
+# integration to evaluate (see main); every message goes to stderr.
+cmd_use() {
+  local source=$1 name="" off=0 alias="" provider="" host login s sources path dir
+  local cli="" tool label what ssh=""
+  shift
+  while (($# > 0)); do
+    case $1 in
+      --off) off=1 ;;
+      -h | --help)
+        cli_help use
+        return 0
+        ;;
+      -*) die "${EX_USAGE}" "unknown flag '$1' for use" "run: gitx help use" ;;
+      *)
+        if [[ -n ${name} ]]; then
+          die "${EX_USAGE}" "unexpected argument '$1'"
+        fi
+        name=$1
+        ;;
+    esac
+    shift
+  done
+  what="gitx ${source:+${source} }use"
+  if ((off)) && [[ -n ${name} ]]; then
+    die "${EX_USAGE}" "usage: ${what} <account> | --off"
+  fi
+  if [[ -z ${GITX_SHELL_PATH+x} ]]; then
+    shell__loaded_from
+    if [[ -n ${REPLY} ]]; then
+      die "${EX_USAGE}" "${what} needs gitx's shell integration, which this terminal has not loaded yet" \
+        "open a new terminal, or run: source $(util_tilde "${REPLY}")"
+    fi
+    die "${EX_USAGE}" "${what} sets the account of this terminal, so it needs gitx's shell integration" \
+      "set it up with: gitx shell setup, then open a new terminal"
+  fi
+  cfg_ready
+  if [[ -z ${name} ]] && ((off == 0)); then
+    use__status "${source}"
+    return 0
+  fi
+
+  if ((off == 0)); then
+    if ! account_find "${name}"; then
+      die "${EX_NOTFOUND}" "account '${name}' not found" "list accounts with: gitx account list"
+    fi
+    alias=${REPLY}
+    provider=$(account_provider "${alias}")
+    use__source_of "${provider}"
+    cli=${REPLY}
+    if [[ -z ${source} ]]; then
+      use__label "${cli:-git}"
+      die "${EX_USAGE}" "gitx use needs a source: which tool should run as '${alias}'?" \
+        "run: ${cli:+gitx ${cli} use ${alias} (plain ${REPLY}), or }gitx git use ${alias} (git push, pull, commits)"
+    fi
+    if [[ ${source} != git && ${source} != "${cli}" ]]; then
+      use__provider "${source}"
+      what=$(provider_title "${REPLY}")
+      use__label "${cli}"
+      die "${EX_USAGE}" "'${alias}' is a $(provider_title "${provider}") account, and ${source} needs a ${what} account" \
+        "${cli:+for ${REPLY}: gitx ${cli} use ${alias}}"
+    fi
+  fi
+  sources=${source:-${USE_SOURCES}}
+
+  USE_CODE=""
+  path=${GITX_SHELL_PATH}
+  for s in ${sources}; do
+    if [[ ${s} == git ]]; then
+      use__git "${alias}"
+      continue
+    fi
+    use__provider "${s}"
+    dir="${GITX_STATE_DIR}/shims/${REPLY}"
+    shell__path_without "${path}" "${dir}"
+    path=${REPLY}
+    use__var "${s}"
+    if ((off)); then
+      USE_CODE+="unset ${REPLY}"$'\n'
+    else
+      USE_CODE+="export ${REPLY}="
+      shell__quote "${alias}"
+      USE_CODE+="${REPLY}"$'\n'
+      shell__launcher "${provider}"
+      path="${REPLY}:${path}"
+    fi
+  done
+  if [[ ${path} != "${GITX_SHELL_PATH}" ]]; then
+    shell__quote "${path}"
+    USE_CODE+="export PATH=${REPLY}"$'\n'
+  fi
+  printf '%s' "${USE_CODE}" >&3
+
+  if ((off)); then
+    if [[ -n ${source} ]]; then
+      use__label "${source}"
+      log_info "${REPLY} in this terminal is back to normal"
+    else
+      log_info "this terminal is back to normal: gh, glab and git work as usual"
+    fi
+    return 0
+  fi
+  host=$(host_authority "$(cfg_get "account.${alias}.host")")
+  login=$(cfg_get "account.${alias}.login" "")
+  if ! secret_get "${alias}" token 2>/dev/null; then
+    log_warn "no credential stored for '${alias}' yet; log in with: gitx auth login ${alias}"
+  fi
+  if [[ ${sources} != git ]]; then
+    tool=$(shell__tool "${provider}")
+    if ! util_has_cmd "${tool}"; then
+      log_warn "${tool} is not installed"
+    fi
+  fi
+  what="'${alias}' (${login:+${login} on }${host})"
+  if [[ ${source} == git ]]; then
+    label="git in this terminal now uses ${what}."
+  else
+    use__label "${source}"
+    label="${REPLY} in this terminal now runs as ${what}."
+  fi
+  if [[ ${source} == git ]]; then
+    if [[ -n ${USE_IDENT} ]]; then
+      label+=" Commits: $(cfg_get "identity.${USE_IDENT}.name" "") <$(cfg_get "identity.${USE_IDENT}.email" "")>."
+    fi
+    if [[ -n ${USE_SSHKEY} ]]; then
+      label+=" SSH key: ${USE_SSHKEY}."
+    else
+      ssh_endpoint "${alias}"
+      ssh="git over SSH to ${REPLY} keeps your ssh config; give '${alias}' a key with: gitx ssh key ${alias} <key>"
+    fi
+  fi
+  log_info "${label}"
+  if [[ -n ${ssh} ]]; then
+    log_info "${ssh}"
+  fi
+}
+
+# gitx ssh command <ssh args>: the SSH command for git to run, printed for
+# the launcher that git runs as core.sshCommand in a terminal with gitx git
+# use (the launcher runs it in git's own environment). For the host of the
+# terminal's account for git: ssh with that account's key. For other hosts
+# (and an account without a key): what git would run without gitx, the
+# repository's or a directory rule's core.sshCommand, else ssh. Never fails:
+# on any doubt it prints ssh.
+cmd_ssh_command() {
+  local arg skip=0 host="" cmd="" base=0
+  for arg in "$@"; do
+    if ((skip)); then
+      skip=0
+      continue
+    fi
+    case ${arg} in
+      -[BbcDEeFIiJLlmOoPpQRSWw]) skip=1 ;;
+      -*) ;;
+      *)
+        host=${arg#*@}
+        break
+        ;;
+    esac
+  done
+  if [[ -n ${host} ]]; then
+    cmd=$(use__ssh_key_command "${host}" 2>/dev/null || true)
+  fi
+  if [[ -z ${cmd} ]]; then
+    if [[ ${GITX_SHELL_CONFIG:-} =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+      base=${BASH_REMATCH[1]}
+    fi
+    cmd=$(GIT_CONFIG_COUNT=${base} git config --get core.sshCommand 2>/dev/null || true)
+    if [[ ${cmd} == *"/shims/git/ssh"* ]]; then
+      cmd=""
+    fi
+  fi
+  printf '%s\n' "${cmd:-ssh}"
+}
+
+# The ssh command with the key of the terminal's account for git (or of
+# GITX_ACCOUNT, set by gitx exec), when that account is for <host>.
+use__ssh_key_command() {
+  local name key
+  for name in "${GITX_ACCOUNT:-}" "${GITX_GIT_ACCOUNT:-}"; do
+    if [[ -z ${name} ]]; then
+      continue
+    fi
+    cfg_ready
+    if ! account_find "${name}"; then
+      continue
+    fi
+    name=${REPLY}
+    ssh_endpoint "${name}"
+    if [[ ${REPLY} == "$1" ]]; then
+      key=$(cfg_get "account.${name}.sshkey" "")
+      if [[ -n ${key} ]]; then
+        gitcfg__ssh_command "${key}"
+      fi
+      return 0
+    fi
+  done
+}
+
+# gitx shell <command>
+cmd_shell() {
+  local sub=${1:-}
+  shift || true
+  case ${sub} in
+    init) cmd_shell_init "$@" ;;
+    setup) cmd_shell_setup "$@" ;;
+    rollback) cmd_shell_rollback "$@" ;;
+    "" | help) cli_help shell ;;
+    *) die "${EX_USAGE}" "unknown shell command '${sub}'" "run: gitx help shell" ;;
+  esac
+}
+
+shell__check() {
+  case $1 in
+    zsh | bash) ;;
+    "") die "${EX_USAGE}" "which shell? (supported: zsh, bash)" "e.g.: gitx shell setup zsh" ;;
+    *) die "${EX_UNSUPPORTED}" "no shell integration for '$1' (supported: zsh, bash)" ;;
+  esac
+}
+
+# The shell to set up when none is named: the login shell.
+shell__default() {
+  local name
+  name=$(basename -- "${SHELL:-}")
+  case ${name} in
+    zsh | bash) printf '%s\n' "${name}" ;;
+    *) printf '\n' ;;
+  esac
+}
+
+# The startup file an interactive shell reads.
+shell__rc_file() {
+  case $1 in
+    zsh) printf '%s/.zshrc\n' "${ZDOTDIR:-${HOME}}" ;;
+    *) printf '%s/.bashrc\n' "${HOME}" ;;
+  esac
+}
+
+# The startup file that loads the integration, for the current login shell
+# (REPLY; empty when none does).
+shell__loaded_from() {
+  local shell file
+  REPLY=""
+  shell=$(shell__default)
+  if [[ -z ${shell} ]]; then
+    return 0
+  fi
+  file=$(shell__rc_file "${shell}")
+  if [[ -f ${file} ]] && grep -qF -- "gitx shell init" "${file}"; then
+    REPLY=${file}
+  fi
+}
+
+shell__state_file() {
+  printf '%s/shell-setup-%s\n' "${GITX_STATE_DIR}" "$1"
+}
+
+shell__block() {
+  REPLY="${SHELL_MARK_BEGIN}"$'\n'
+  REPLY+="if command -v gitx >/dev/null 2>&1; then eval \"\$(gitx shell init $1)\"; fi"$'\n'
+  REPLY+="${SHELL_MARK_END}"$'\n'
+}
+
+# gitx shell init <zsh|bash>: the integration script. For gitx and each alias
+# a function that runs `use` through the shell (so it can change this
+# terminal) and everything else unchanged, plus completion.
+cmd_shell_init() {
+  local shell=${1:-} names name
+  if (($# > 1)); then
+    die "${EX_USAGE}" "usage: gitx shell init <zsh|bash>"
+  fi
+  shell__check "${shell}"
+  names="gitx ${GITX_PROG} $( (cfg_load && alias_names) 2>/dev/null | tr '\n' ' ' || true)"
+  REPLY=""
+  for name in ${names}; do
+    if util_valid_name "${name}" && [[ " ${REPLY} " != *" ${name} "* ]]; then
+      REPLY+="${REPLY:+ }${name}"
+    fi
+  done
+  names=${REPLY}
+  printf '# gitx shell integration for %s: gitx [gh|glab|bb|git] use <account> sets the account of this terminal.\n' "${shell}"
+  for name in ${names}; do
+    # gitx prints only shell code on stdout here (see main).
+    # shellcheck disable=SC2016 # shell code for the user's shell
+    printf '%s() {\n  case "${1-}:${2-}" in\n    use:* | gh:use | glab:use | bb:use | git:use)\n      local __gitx_code\n      __gitx_code=$(GITX_SHELL_PATH=$PATH command %s "$@") || return\n      eval "$__gitx_code"\n      ;;\n    *) command %s "$@" ;;\n  esac\n}\n' \
+      "${name}" "${name}" "${name}"
+  done
+  case ${shell} in
+    zsh) completion_zsh "${names}" ;;
+    *) completion_bash "${names}" ;;
+  esac
+}
+
+# A startup file gitx must not edit: Nix-managed (a link into the store) or
+# not writable.
+shell__rc_mode() {
+  local real
+  if [[ -L $1 ]]; then
+    real=$(util_resolve_file "$1" 2>/dev/null || true)
+    if [[ ${real} == /nix/store/* ]]; then
+      printf 'nix\n'
+      return 0
+    fi
+  fi
+  if [[ -e $1 && ! -w $1 ]] || [[ ! -e $1 && ! -w $(dirname -- "$1") ]]; then
+    printf 'readonly\n'
+    return 0
+  fi
+  printf 'writable\n'
+}
+
+cmd_shell_setup() {
+  local shell="" dry=0 target block mode
+  while (($# > 0)); do
+    case $1 in
+      --dry-run | -n) dry=1 ;;
+      -*) die "${EX_USAGE}" "unknown flag '$1' for shell setup" "run: gitx help shell" ;;
+      *)
+        if [[ -n ${shell} ]]; then
+          die "${EX_USAGE}" "unexpected argument '$1'"
+        fi
+        shell=$1
+        ;;
+    esac
+    shift
+  done
+  shell=${shell:-$(shell__default)}
+  shell__check "${shell}"
+  target=$(shell__rc_file "${shell}")
+  if [[ -f ${target} ]] && grep -qF -- "gitx shell init" "${target}"; then
+    out_done "$(util_tilde "${target}") already loads gitx's shell integration" \
+      "$(jq -cn --arg file "${target}" '{changed: false, file: $file}')"
+    return 0
+  fi
+  mode=$(shell__rc_mode "${target}")
+  case ${mode} in
+    nix)
+      log_warn "$(util_tilde "${target}") is managed by Nix (Home Manager); gitx does not edit it"
+      if [[ ${OPT_QUIET} != 1 && ${OPT_JSON} != 1 ]]; then
+        printf '\nLoad it from your Home Manager configuration, then switch:\n'
+        printf '    programs.gitx.enable%sIntegration = true;    # the default with the gitx module, or:\n' \
+          "$([[ ${shell} == zsh ]] && printf Zsh || printf Bash)"
+        printf '    programs.%s.%s = %s;\n' "${shell}" \
+          "$([[ ${shell} == zsh ]] && printf initContent || printf initExtra)" \
+          "''eval \"\$(gitx shell init ${shell})\"''"
+      fi
+      return 0
+      ;;
+    readonly)
+      die "${EX_ERROR}" "$(util_tilde "${target}") is not writable" \
+        "add this line to it yourself: eval \"\$(gitx shell init ${shell})\""
+      ;;
+    *) ;;
+  esac
+  shell__block "${shell}"
+  block=${REPLY}
+  if [[ ${OPT_QUIET} != 1 && ${OPT_JSON} != 1 ]]; then
+    printf '%s this block to %s%s:\n' "$( ((dry)) && printf 'Would append' || printf 'Appending')" \
+      "$(util_tilde "${target}")" "$([[ -e ${target} ]] && printf ' (after a backup)')"
+    printf '    %s\n' "${block%$'\n'}" | sed 's/^\([^ ]\)/    \1/'
+  fi
+  if ((dry)); then
+    return 0
+  fi
+  confirm_or_die "Add it to $(util_tilde "${target}")?"
+  block_append "${target}" "${block}" "$(shell__state_file "${shell}")"
+  out_done "gitx's shell integration is set up in $(util_tilde "${target}"); open a new terminal (or run: source $(util_tilde "${target}")), then: gitx gh use <account> or gitx git use <account>" \
+    "$(jq -cn --arg file "${target}" '{changed: true, file: $file}')"
+}
+
+cmd_shell_rollback() {
+  local dry shell state target any=0 files="[]"
+  cli_dry_run "shell rollback" "$@"
+  dry=${REPLY}
+  for shell in ${SHELLS}; do
+    state=$(shell__state_file "${shell}")
+    target=$(git config --file "${state}" --get setup.file 2>/dev/null || true)
+    if [[ -z ${target} ]]; then
+      continue
+    fi
+    any=1
+    files=$(jq -c --arg f "${target}" '. + [$f]' <<<"${files}")
+    if ((dry)); then
+      if [[ ${OPT_JSON} != 1 ]]; then
+        printf 'Would remove the gitx shell integration from %s\n' "$(util_tilde "${target}")"
+      fi
+      continue
+    fi
+    block_remove "${state}" "gitx shell integration"
+    rm -f -- "${state}"
+  done
+  if ((any == 0)); then
+    out_done "nothing to roll back: gitx shell setup has not been run" '{"rolledBack": false}'
+    return 0
+  fi
+  if ((dry)); then
+    if [[ ${OPT_JSON} == 1 ]]; then
+      jq -cn --argjson files "${files}" '{dryRun: true, removeFrom: $files}'
+    fi
+    return 0
+  fi
+  out_done "rolled back gitx's shell integration; open a new terminal for it to take effect" \
+    "$(jq -cn --argjson files "${files}" '{rolledBack: true, files: $files}')"
 }
 
 # gitx completion <bash|zsh> [--name <name>]...: the script registers gitx,
@@ -6970,7 +7835,22 @@ _gitx() {
     return
   fi
   case $cmd in
-    "") COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh glab bb exec git config doctor alias completion help version" -- "$cur")) ;;
+    "") COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh glab bb exec git config doctor use shell alias completion help version" -- "$cur")) ;;
+    use) [[ $prev == use ]] && COMPREPLY=($(compgen -W "--off" -- "$cur")) ;;
+    gh | glab | bb)
+      if [[ $prev == "$cmd" ]]; then
+        COMPREPLY=($(compgen -W "use" -- "$cur"))
+      elif [[ $prev == use && ${COMP_WORDS[COMP_CWORD-2]} == "$cmd" ]]; then
+        COMPREPLY=($(compgen -W "--off $(gitx account list --quiet 2>/dev/null)" -- "$cur"))
+      fi
+      ;;
+    shell)
+      if [[ $prev == shell ]]; then
+        COMPREPLY=($(compgen -W "init setup rollback" -- "$cur"))
+      elif [[ " init setup " == *" $prev "* ]]; then
+        COMPREPLY=($(compgen -W "zsh bash" -- "$cur"))
+      fi
+      ;;
     account)
       if [[ $prev == account ]]; then
         COMPREPLY=($(compgen -W "add list show current use rename remove" -- "$cur"))
@@ -7005,16 +7885,22 @@ _gitx() {
       ;;
     ssh)
       if [[ $prev == ssh ]]; then
-        COMPREPLY=($(compgen -W "keygen use list test" -- "$cur"))
-      elif [[ " keygen use test " == *" $prev "* ]]; then
+        COMPREPLY=($(compgen -W "keygen key list test" -- "$cur"))
+      elif [[ " keygen key test " == *" $prev "* ]]; then
         COMPREPLY=($(compgen -W "$(gitx account list --quiet 2>/dev/null)" -- "$cur"))
       fi
       ;;
-    git) [[ $prev == git ]] && COMPREPLY=($(compgen -W "setup status rollback" -- "$cur")) ;;
+    git)
+      if [[ $prev == git ]]; then
+        COMPREPLY=($(compgen -W "setup status rollback use" -- "$cur"))
+      elif [[ $prev == use ]]; then
+        COMPREPLY=($(compgen -W "--off $(gitx account list --quiet 2>/dev/null)" -- "$cur"))
+      fi
+      ;;
     alias) [[ $prev == alias ]] && COMPREPLY=($(compgen -W "add list remove sync" -- "$cur")) ;;
     config) [[ $prev == config ]] && COMPREPLY=($(compgen -W "path show validate edit" -- "$cur")) ;;
     completion) [[ $prev == completion ]] && COMPREPLY=($(compgen -W "bash zsh" -- "$cur")) ;;
-    help) COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh exec git config doctor alias completion version" -- "$cur")) ;;
+    help) COMPREPLY=($(compgen -W "account auth host provider project identity ssh gh exec git config doctor use shell alias completion version" -- "$cur")) ;;
   esac
 }
 EOF
@@ -7050,6 +7936,8 @@ _gitx() {
     'git:wire git to gitx (credential helper, per-directory identity)'
     'config:inspect, validate and edit configuration'
     'doctor:check dependencies, credentials, git wiring and SSH keys'
+    'use:what this terminal uses (set one per source: gitx gh use)'
+    'shell:shell integration for gitx use'
     'alias:extra command names for gitx, e.g. gx'
     'completion:print shell completion script'
     'help:show help for a command'
@@ -7099,16 +7987,39 @@ _gitx() {
         identity) (( CURRENT == 2 )) && _values 'identity command' add list show use remove ;;
         ssh)
           if (( CURRENT == 2 )); then
-            _values 'ssh command' keygen use list test
-          elif [[ $line[2] == (keygen|use|test) ]] && (( CURRENT == 3 )); then
+            _values 'ssh command' keygen key list test
+          elif [[ $line[2] == (keygen|key|test) ]] && (( CURRENT == 3 )); then
             _gitx_accounts
           fi
           ;;
-        git) (( CURRENT == 2 )) && _values 'git command' setup status rollback ;;
+        git)
+          if (( CURRENT == 2 )); then
+            _values 'git command' setup status rollback use
+          elif [[ $line[2] == use ]] && (( CURRENT == 3 )); then
+            _gitx_accounts
+            _values 'option' --off
+          fi
+          ;;
+        gh | glab | bb)
+          if (( CURRENT == 2 )); then
+            _values 'command' use
+          elif [[ $line[2] == use ]] && (( CURRENT == 3 )); then
+            _gitx_accounts
+            _values 'option' --off
+          fi
+          ;;
         alias) (( CURRENT == 2 )) && _values 'alias command' add list remove sync ;;
+        use) (( CURRENT == 2 )) && _values 'option' --off ;;
+        shell)
+          if (( CURRENT == 2 )); then
+            _values 'shell command' init setup rollback
+          elif [[ $line[2] == (init|setup) ]] && (( CURRENT == 3 )); then
+            _values 'shell' zsh bash
+          fi
+          ;;
         config) (( CURRENT == 2 )) && _values 'config command' path show validate edit ;;
         completion) (( CURRENT == 2 )) && _values 'shell' bash zsh ;;
-        help) (( CURRENT == 2 )) && _values 'command' account auth host provider project identity ssh gh exec git config doctor alias completion version ;;
+        help) (( CURRENT == 2 )) && _values 'command' account auth host provider project identity ssh gh exec git config doctor use shell alias completion version ;;
       esac
       ;;
   esac
@@ -7116,7 +8027,7 @@ _gitx() {
 
 EOF
   # shellcheck disable=SC2016 # zsh code, expanded by zsh
-  printf 'if [[ $zsh_eval_context[-1] == loadautofunc ]]; then\n  _gitx "$@"\nelse\n  compdef _gitx %s\nfi\n' "$1"
+  printf 'if [[ $zsh_eval_context[-1] == loadautofunc ]]; then\n  _gitx "$@"\nelif (( $+functions[compdef] )); then\n  compdef _gitx %s\nfi\n' "$1"
 }
 
 ###############################################################################
@@ -7328,7 +8239,7 @@ Commands:
                      it the account's key. Never overwrites a file. ssh-keygen asks
                      for the passphrase; --upload adds the public key to GitHub or
                      GitLab as the account (gh / glab)
-  use <alias> <key> [--upload]
+  key <alias> <key> [--upload]
                      Make an existing private key the account's key
   list               Keys of accounts and directory rules: present, permissions,
                      fingerprint, loaded in ssh-agent
@@ -7337,9 +8248,10 @@ Commands:
                      account that applies here
 
 git uses an account's key through core.sshCommand (ssh -i <key> -o
-IdentitiesOnly=yes) in repositories assigned with 'gitx project assign', and
-a rule's key (--ssh-key) under its directory, so remote URLs stay unchanged.
-Changing an account's key updates its assigned repositories.
+IdentitiesOnly=yes) in repositories assigned with 'gitx project assign', a
+rule's key (--ssh-key) under its directory, and in a terminal with 'gitx git
+use <alias>' for the account's host, so remote URLs stay unchanged. Changing
+an account's key updates its assigned repositories.
 EOF
       ;;
     gh | glab | bb | exec)
@@ -7355,6 +8267,9 @@ environment (gh: GH_TOKEN/GH_ENTERPRISE_TOKEN + GH_HOST, glab: GITLAB_TOKEN +
 GITLAB_HOST, twg: TWG_BBC_TOKEN + TWG_USER; exec: those plus GITX_TOKEN,
 GITX_ACCOUNT, GITX_PROVIDER, GITX_HOST, GITX_LOGIN). gitx flags must come
 before the command.
+
+'gitx gh use <alias>' (glab, bb) makes plain gh in this terminal run as the
+account (see 'gitx help use'); 'gitx gh -- use' passes 'use' on to gh.
 EOF
       ;;
     git | credential)
@@ -7370,6 +8285,8 @@ Commands:
   status                What is wired: the include, the credential helpers git
                         asks for each host with accounts, and the directory rules
   rollback [--dry-run]  Remove the include block and gitx's managed git config
+  use [<alias> | --off] This terminal's account for git: HTTPS, SSH and commits
+                        (see 'gitx help use')
 
 For every host that has an account in gitx, git asks 'gitx credential' for HTTPS
 credentials. gitx answers with the account that applies to the repository
@@ -7438,6 +8355,59 @@ gitx.override { aliases = [ "gx" ]; } for the package. Shell completion covers
 every alias: reload it after adding one.
 EOF
       ;;
+    use)
+      cat <<'EOF'
+Usage: gitx <gh|glab|bb|git> use [<account> | --off]
+       gitx use [--off]
+
+Make this terminal use an account, while other terminals use others. Each
+source uses its own account:
+
+  gitx gh use ailab      # plain gh in this terminal runs as ailab
+  gitx git use applab    # git pushes, pulls and commits as applab
+  gitx use               # what this terminal uses
+  gitx gh use --off      # gh back to normal (gitx use --off: everything)
+
+Sources:
+  gh, glab, bb   Plain gh, glab or twg (GitHub, GitLab, Bitbucket accounts)
+                 runs through a small launcher that gitx puts first on PATH.
+                 It gets the token from gitx for each call, so the token is
+                 never in the terminal's environment. Programs started from
+                 the terminal, such as scripts, follow it too. gh's own
+                 commands for its logins (gh auth login, switch, logout,
+                 refresh, setup-git) keep working on gh's logins.
+  git            git's credential helper answers with the account on its
+                 host (HTTPS), SSH to its host uses the account's key (see
+                 gitx ssh key), and commits use its identity, if it has one.
+
+Everywhere else (other providers, other hosts) gitx's usual rules apply. The
+choices are in GITX_GH_ACCOUNT, GITX_GLAB_ACCOUNT, GITX_BB_ACCOUNT and
+GITX_GIT_ACCOUNT, e.g. for your prompt.
+
+A command cannot change the terminal it runs in, so gitx use runs through
+the shell integration: set it up once with gitx shell setup.
+EOF
+      ;;
+    shell)
+      cat <<'EOF'
+Usage: gitx shell <command>
+
+Commands:
+  setup [zsh|bash] [--dry-run]
+                Add the integration to ~/.zshrc or ~/.bashrc (default: your
+                login shell), after a backup. With Home Manager, use
+                programs.gitx.enableZshIntegration instead
+  rollback [--dry-run]
+                Remove what gitx shell setup added
+  init <zsh|bash>
+                Print the integration: gitx use, and completion. For your
+                own startup file: eval "$(gitx shell init zsh)"
+
+The integration defines a function per name (gitx and each alias) that runs
+'use' in the current shell and everything else unchanged. zsh completion
+needs compinit loaded before it.
+EOF
+      ;;
     doctor)
       cat <<'EOF'
 Usage: gitx doctor [--json] [--quiet]
@@ -7471,6 +8441,8 @@ Commands:
   git          Wire git to gitx: credential helper, per-directory identity
   config       Inspect, validate and edit configuration
   doctor       Check dependencies, credentials, git wiring and SSH keys
+  use          What this terminal uses; set one per source: gitx gh use <account>
+  shell        Shell integration for gitx use: init, setup, rollback
   alias        Extra command names for gitx, e.g. gx
   completion   Print a shell completion script (bash, zsh)
   version      Show the version
@@ -7520,7 +8492,9 @@ cli_dispatch() {
 # True when a command's stdout is only gitx's own text.
 cli__own_output() {
   case $1:${2:-} in
-    gh:* | glab:* | bb:* | exec:* | credential:* | completion:*) return 1 ;;
+    gh:* | glab:* | bb:* | exec:* | credential:* | completion:* | ssh:command) return 1 ;;
+    # shell code, and previews of the line gitx adds to a startup file
+    use:* | git:use | shell:*) return 1 ;;
     account:add | auth:login | config:edit | ssh:keygen) return 1 ;;
     # previews of file content must show exactly what gets written
     git:setup) return 1 ;;
@@ -7544,9 +8518,18 @@ cli__command() {
     auth) cmd_auth ${rest[@]+"${rest[@]}"} ;;
     host) cmd_host ${rest[@]+"${rest[@]}"} ;;
     provider) cmd_provider ${rest[@]+"${rest[@]}"} ;;
-    gh) cmd_passthrough github ${rest[@]+"${rest[@]}"} ;;
-    glab) cmd_passthrough gitlab ${rest[@]+"${rest[@]}"} ;;
-    bb) cmd_passthrough bitbucket ${rest[@]+"${rest[@]}"} ;;
+    gh | glab | bb)
+      # `gitx gh use` is gitx's; `gitx gh -- use` (and everything else) is gh's
+      if [[ ${rest[0]:-} == use ]]; then
+        cmd_use "${cmd}" ${rest[@]+"${rest[@]:1}"}
+      else
+        if [[ ${rest[0]:-} == -- ]]; then
+          rest=(${rest[@]+"${rest[@]:1}"})
+        fi
+        use__provider "${cmd}"
+        cmd_passthrough "${REPLY}" ${rest[@]+"${rest[@]}"}
+      fi
+      ;;
     exec) cmd_exec ${rest[@]+"${rest[@]}"} ;;
     project) cmd_project ${rest[@]+"${rest[@]}"} ;;
     identity) cmd_identity ${rest[@]+"${rest[@]}"} ;;
@@ -7556,6 +8539,8 @@ cli__command() {
     credential) cmd_credential ${rest[@]+"${rest[@]}"} ;;
     completion) cmd_completion ${rest[@]+"${rest[@]}"} ;;
     alias) cmd_alias ${rest[@]+"${rest[@]}"} ;;
+    use) cmd_use "" ${rest[@]+"${rest[@]}"} ;;
+    shell) cmd_shell ${rest[@]+"${rest[@]}"} ;;
     *) die "${EX_USAGE}" "unknown command '${cmd}'" "run: gitx help" ;;
   esac
 }
@@ -7574,7 +8559,17 @@ main() {
   if ! util_valid_name "${GITX_PROG}"; then
     GITX_PROG="gitx"
   fi
+  # A launcher of gitx use (twg) says what it stands for; never pass it on.
+  GITX_LAUNCHED_AS=${GITX_LAUNCHED:-}
+  unset GITX_LAUNCHED
+  # Run by the shell integration (gitx use): shell code goes to fd 3, which
+  # the shell evaluates, and everything else (help, errors) to stderr.
+  if [[ -n ${GITX_SHELL_PATH+x} ]]; then
+    exec 3>&1 1>&2
+  fi
   cfg_init_paths
+  shell_strip_path "${PATH}"
+  PATH=${REPLY}
   cli_parse_args "$@"
   run_tmpdir
   cli_dispatch

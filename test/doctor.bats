@@ -41,12 +41,32 @@ doctor_check() {
   assert_equal "${output}" ""
 }
 
+# PATH without any gitx, including one installed on the machine running the
+# tests: a directory holding a gitx is mirrored without it.
+path_without_gitx() {
+  local dir out="" n=0 f
+  local -a dirs
+  IFS=: read -r -a dirs <<<"${PATH}"
+  for dir in "${dirs[@]}"; do
+    if [[ -e ${dir}/gitx ]]; then
+      n=$((n + 1))
+      mkdir -p "${BATS_TEST_TMPDIR}/nogitx/${n}"
+      for f in "${dir}"/*; do
+        [[ ${f##*/} == gitx ]] || ln -sf "${f}" "${BATS_TEST_TMPDIR}/nogitx/${n}/"
+      done
+      dir="${BATS_TEST_TMPDIR}/nogitx/${n}"
+    fi
+    out+="${out:+:}${dir}"
+  done
+  printf '%s\n' "${out}"
+}
+
 @test "not set up, and gitx missing from PATH" {
   run gitx --json doctor
   assert_success
   assert_equal "$(doctor_check "managed config")" "warn"
   healthy
-  PATH=${PATH#"${BATS_TEST_TMPDIR}/bin:"} run --separate-stderr "${GITX_TEST_BASH}" "${GITX}" doctor
+  PATH=$(path_without_gitx) run --separate-stderr "${GITX_TEST_BASH}" "${GITX}" doctor
   assert_status 1
   assert_contains "${output}" "FAIL  gitx on PATH: not found: git cannot run 'gitx credential'"
 }

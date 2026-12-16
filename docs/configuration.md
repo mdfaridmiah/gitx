@@ -140,7 +140,13 @@ place.
 
 For CLI commands (`gitx account current` shows the choice and the reason):
 
-1. `--account` / `-a`, or `GITX_ACCOUNT`.
+1. `--account` / `-a`. Then `GITX_ACCOUNT` (which `gitx exec` sets for its
+   command), then the terminal's account for the source that asks
+   (`GITX_GH_ACCOUNT` for `gitx gh` and plain gh, likewise glab and twg, and
+   `GITX_GIT_ACCOUNT` for git and every other command), set by
+   `gitx [gh|glab|bb|git] use`. Both only where they fit: a command for
+   another provider, or a repository on another host, skips them and goes on
+   below.
 2. The repository's assignment (`gitx project assign`). An unknown account or
    one for another host is an error, not a fallback.
 3. The directory rule with the longest matching path, if its account serves the
@@ -155,7 +161,7 @@ the current branch's remote, else `origin`, else the only remote (`--remote`
 picks one).
 
 The git credential helper is stricter: a real username in the remote URL names
-the account; then `GITX_ACCOUNT`, the assignment, the rule, the only account,
+the account; then `GITX_ACCOUNT`, `GITX_GIT_ACCOUNT`, the assignment, the rule, the only account,
 the owner and the host default, all only for the exact host git asks about. It
 never uses the global default and answers nothing when unsure.
 
@@ -180,6 +186,7 @@ never uses the global default and answers nothing when unsure.
 | `enable` | bool | Installs `package`. |
 | `package` | package | Default: this flake's gitx. |
 | `aliases` | list of names | Extra command names, e.g. `[ "gx" ]`: linked into the package, with completion. Avoid names other programs use (`gs` is Ghostscript). |
+| `enableZshIntegration`, `enableBashIntegration` | bool | Load `gitx shell init` in zsh / bash: `gitx <source> use <account>` and completion. Default: Home Manager's `home.shell.enable*Integration` (true). |
 | `manageGit` | bool | Adds `programs.git.includes` for gitx's generated git config and regenerates it on every switch (`gitx git setup --files-only`). Needs `programs.git.enable`. |
 | `mutable` | bool | `true` (default) keeps gitx commands working next to the Nix layer. |
 | `defaultAccount`, `credentialStore`, `helperFallback` | | As in `[gitx]`. |

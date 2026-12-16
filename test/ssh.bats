@@ -50,7 +50,7 @@ register_key() {
   run --separate-stderr gitx ssh keygen work --no-passphrase
   assert_status 2
   assert_contains "${stderr}" "~/.ssh/gitx_work already exists; gitx never overwrites keys"
-  assert_contains "${stderr}" "gitx ssh use work ~/.ssh/gitx_work"
+  assert_contains "${stderr}" "gitx ssh key work ~/.ssh/gitx_work"
   assert_equal "$(cat "${HOME}/.ssh/gitx_work")" "precious"
   run --separate-stderr gitx --no-input ssh keygen work --path ~/.ssh/other
   assert_status 2
@@ -106,20 +106,20 @@ register_key() {
   assert_contains "$(tail -1 "${STUB_STATE}/ssh.argv")" "-p 2222 git@ssh.acme.example"
 }
 
-@test "use adopts an existing key; bad keys are refused" {
+@test "key adopts an existing key; bad keys are refused" {
   mkdir -p "${HOME}/.ssh"
   ssh-keygen -q -t ed25519 -N "" -f "${HOME}/.ssh/id_mine" -C mine
-  run gitx ssh use work ~/.ssh/id_mine.pub
+  run gitx ssh key work ~/.ssh/id_mine.pub
   assert_success
   assert_equal "$(git config --file "${CFG_DIR}/config" account.work.sshKey)" "~/.ssh/id_mine"
   printf 'not a key\n' >"${HOME}/.ssh/junk"
-  run --separate-stderr gitx ssh use work ~/.ssh/junk
+  run --separate-stderr gitx ssh key work ~/.ssh/junk
   assert_status 2
   assert_contains "${stderr}" "is not an SSH private key"
-  run --separate-stderr gitx ssh use work ~/.ssh/nothing
+  run --separate-stderr gitx ssh key work ~/.ssh/nothing
   assert_status 5
   chmod 644 "${HOME}/.ssh/id_mine"
-  run --separate-stderr gitx ssh use company ~/.ssh/id_mine
+  run --separate-stderr gitx ssh key company ~/.ssh/id_mine
   assert_success
   assert_contains "${stderr}" "accessible by other users (mode 644)"
 }
@@ -134,9 +134,28 @@ register_key() {
   assert_equal "$(git -C "${HOME}/r" config core.sshCommand)" "ssh -i ~/'.ssh/gitx_work' -o IdentitiesOnly=yes"
   mkdir -p "${HOME}/.ssh"
   ssh-keygen -q -t ed25519 -N "" -f "${HOME}/.ssh/second" -C second
-  gitx ssh use work ~/.ssh/second
+  gitx ssh key work ~/.ssh/second
   assert_equal "$(git -C "${HOME}/r" config core.sshCommand)" "ssh -i ~/'.ssh/second' -o IdentitiesOnly=yes"
   assert_equal "$(git -C "${HOME}/r" config --local --get-all gitx.written | grep -c sshCommand)" "1"
+}
+
+@test "a key that ssh-agent holds and the ssh config gives the host is reported" {
+  gitx ssh keygen work --no-passphrase >/dev/null
+  ssh-keygen -q -t ed25519 -N "" -C other -f "${HOME}/.ssh/other"
+  # shellcheck disable=SC2088 # ssh -G prints the config's own ~ path
+  printf '~/.ssh/other\n' >"${STUB_STATE}/ssh-config-identities"
+  run gitx doctor
+  assert_contains "${output}" "ok    account work: ~/.ssh/gitx_work"
+  AGENT_DIR=$(mktemp -d /tmp/gitx-agent.XXXXXX)
+  eval "$(ssh-agent -s -a "${AGENT_DIR}/s")" >/dev/null
+  ssh-add -q "${HOME}/.ssh/other" 2>/dev/null
+  run gitx doctor
+  assert_contains "${output}" "WARN  account work: ssh offers ~/.ssh/other before ~/.ssh/gitx_work: ssh-agent holds it and your ssh config gives it to the same host"
+  assert_contains "${output}" "or the key from ssh-agent: ssh-add -d ~/.ssh/other"
+  # gitx git use says so too
+  run "${GITX_TEST_BASH}" -c 'eval "$(gitx shell init bash)"; gitx git use work'
+  assert_contains "${output}" "warning: ssh offers ~/.ssh/other before ~/.ssh/gitx_work"
+  assert_contains "${output}" "  hint: remove that IdentityFile line from your ssh config"
 }
 
 @test "list shows keys of accounts and rules, permissions and ssh-agent state" {

@@ -77,41 +77,48 @@ let
   };
   failedEvalChecks = lib.attrNames (lib.filterAttrs (_: ok: !ok) evalChecks);
 
-  sampleConfig = hmConfig {
-    mutable = false;
-    aliases = [ "gx" ];
-    defaultAccount = "personal";
-    helperFallback = "before";
-    hosts.acme = {
-      provider = "gitlab";
-      webUrl = "https://gitlab.acme.example";
-      sshHost = "ssh.acme.example:2222";
-    };
-    accounts = {
-      personal = (github "farid") // {
-        default = true;
-        identity = "personal";
-      };
-      company = {
-        host = "acme";
-        login = "fmiah";
-        tokenFile = "/run/secrets/gitlab-company";
-        sshKey = "~/.ssh/gitx_company";
-        default = true;
-      };
-    };
-    identities.personal = {
-      name = ''Farid "F" Miah'';
-      email = "farid@users.example";
-    };
-    rules = [
+  sampleConfig =
+    hmConfig
       {
-        path = "~/Developer/Company";
-        account = "company";
+        mutable = false;
+        aliases = [ "gx" ];
+        defaultAccount = "personal";
+        helperFallback = "before";
+        hosts.acme = {
+          provider = "gitlab";
+          webUrl = "https://gitlab.acme.example";
+          sshHost = "ssh.acme.example:2222";
+        };
+        accounts = {
+          personal = (github "farid") // {
+            default = true;
+            identity = "personal";
+          };
+          company = {
+            host = "acme";
+            login = "fmiah";
+            tokenFile = "/run/secrets/gitlab-company";
+            sshKey = "~/.ssh/gitx_company";
+            default = true;
+          };
+        };
+        identities.personal = {
+          name = ''Farid "F" Miah'';
+          email = "farid@users.example";
+        };
+        rules = [
+          {
+            path = "~/Developer/Company";
+            account = "company";
+          }
+        ];
       }
-    ];
-  } { };
+      {
+        programs.zsh.enable = true;
+        programs.bash.enable = true;
+      };
   sample = sampleConfig.config.xdg.configFile."gitx/declarative.config".source;
+  homeFiles = sampleConfig.config.home-files;
 
   expected = pkgs.writeText "expected-declarative.config" ''
     [gitx]
@@ -163,6 +170,16 @@ pkgs.runCommand "gitx-hm-module" { } ''
   diff -u ${expected} ${sample}
   # aliases are installed with the package and run gitx under their name
   ${sampleConfig.config.home.path}/bin/gx help | grep -F "Usage: gx [flags]"
+  # the shell integrations are loaded and are valid shell code
+  grep -F "shell init zsh" ${homeFiles}/.zshrc
+  grep -F "shell init bash" ${homeFiles}/.bashrc
+  export HOME=$TMPDIR GITX_CONFIG_DIR=$TMPDIR/gitx
+  mkdir -p $GITX_CONFIG_DIR && cp ${sample} $GITX_CONFIG_DIR/declarative.config
+  ${sampleConfig.config.home.path}/bin/gitx shell init zsh >zsh-init
+  ${pkgs.zsh}/bin/zsh -n zsh-init
+  grep -q '^gx() {' zsh-init
+  ${sampleConfig.config.home.path}/bin/gitx shell init bash >bash-init
+  ${pkgs.bash}/bin/bash -n bash-init
   grep -q "rule 'x' refers to unknown account 'nobody'" ${invalid}/testBuildFailure.log
   touch $out
 ''

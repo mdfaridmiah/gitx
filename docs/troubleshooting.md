@@ -13,6 +13,12 @@ gitx project show           # account, identity, SSH command and their sources
 gitx project detect         # every candidate account and what gitx would pick
 ```
 
+- **A terminal uses an account you did not expect:** `gitx use` shows the
+  terminal's accounts per source (`GITX_GH_ACCOUNT`, `GITX_GIT_ACCOUNT`, ...);
+  `gitx use --off` returns it to normal, `gitx gh use --off` only gh. They win
+  over assignments and rules wherever they fit.
+- **"gitx gh use needs gitx's shell integration":** run `gitx shell setup`, then
+  open a new terminal.
 - **"several accounts match github.com" (exit 4):** pick one for this
   repository with `gitx project assign <alias>`, for a whole directory with
   `gitx project rule add <dir> -a <alias>`, or for the host with
@@ -70,8 +76,14 @@ gitx ssh list            # keys, permissions, fingerprints, ssh-agent
 gitx ssh test <alias>    # does the host accept the key, as the right user?
 ```
 
-- **"rejected":** add the public key to the account (`gitx ssh use <alias>
+- **"rejected":** add the public key to the account (`gitx ssh key <alias>
   <key> --upload` for GitHub and GitLab, or the settings page gitx names).
+- **"ssh offers X before Y" / "signs in as X ... ssh offered":** ssh tries
+  every key that ssh-agent holds before the key gitx passes with `-i`, so a key
+  your `~/.ssh/config` gives the host (`IdentityFile`) wins when it is in the
+  agent, and the host may sign you in as another account. Remove that
+  `IdentityFile` line (gitx picks the key per account), or the key from the
+  agent (`ssh-add -d <key>`). `gitx doctor` checks this.
 - **"signs in as X, but account Y is Z":** the key is registered to another
   user. Use that user's key.
 - **"accessible by other users":** `chmod 600 <key>`; ssh refuses such keys.
@@ -92,6 +104,8 @@ gitx ssh test <alias>    # does the host accept the key, as the right user?
 
 ```sh
 gitx git rollback            # remove gitx's include and generated git config
+gitx shell rollback          # remove the shell integration from ~/.zshrc / ~/.bashrc
+gitx use --off               # this terminal back to normal
 gitx project unassign        # undo assign / identity use in this repository
 gitx auth logout <alias>     # delete the token gitx stores
 ```

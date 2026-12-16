@@ -62,6 +62,15 @@ git runs `gitx credential` for each host that has a gitx account.
   after showing it, asking, and backing the file up. `gitx git rollback`
   removes exactly those bytes. A config managed by Home Manager is never
   edited.
+- `gitx shell setup` adds one marked block to `~/.zshrc` or `~/.bashrc` the
+  same way; `gitx shell rollback` removes it.
+- `gitx <source> use` never puts a token in the terminal's environment. It sets the
+  account's name per source (`GITX_GH_ACCOUNT`, `GITX_GIT_ACCOUNT`, ...) and
+  puts a launcher first on PATH that asks gitx for the token on each call, so
+  other programs started from that terminal cannot read it. For SSH it adds a
+  `core.sshCommand` entry to the terminal's environment that names a launcher
+  in `~/.local/state/gitx/shims/git` (mode 700); it picks the account's key
+  only for the account's own host.
 - In a repository, gitx records every value it writes to `.git/config`, so
   `gitx project unassign` removes only those, and keeps values you changed.
 - gitx never overwrites an SSH key, and refuses keys in the Nix store.

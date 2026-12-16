@@ -55,6 +55,8 @@ refute_canaries() {
 @test "no command prints a token, with --debug, in human or JSON mode" {
   local mode cmd
   refute_canaries "$(cat "${BATS_TEST_TMPDIR}/add.err")" "account add --debug"
+  # as the shell integration runs `gitx gh use`: its stdout is shell code
+  export GITX_SHELL_PATH=${PATH}
   for mode in "--debug" "--debug --json" "--debug --verbose"; do
     for cmd in "version" "config show" "config validate" "config path" \
       "account list" "account show company" "account current" \
@@ -62,7 +64,8 @@ refute_canaries() {
       "host list" "host show gitlab.com" "provider list" "provider show bitbucket" \
       "project show" "project detect" "project list" "project rule list" \
       "identity list" "identity show work" "ssh list" "git status" "git setup --dry-run" \
-      "-a work gh api user" "glab api user" "-a client bb repo list"; do
+      "-a work gh api user" "glab api user" "-a client bb repo list" \
+      "gh use work" "git use work" "bb use client" "glab use tf" "git use tf" "use --off" "shell init zsh" "shell setup zsh --dry-run"; do
       # shellcheck disable=SC2086 # word splitting of the command is intended
       run --separate-stderr gitx ${mode} ${cmd}
       refute_canaries "${output}" "stdout of: gitx ${mode} ${cmd}"

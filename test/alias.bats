@@ -176,7 +176,7 @@ EOF
   run gx alias sync
   assert_success
   assert_equal "${output}" "removed alias 'g2' (deleted ~/.local/bin/g2)
-gx: reload completion: eval \"\$(gx completion bash)\" or zsh"
+gx: open a new terminal for the completion of new names"
 }
 
 @test "alias sync deletes only links it made, and keeps going past a conflict" {

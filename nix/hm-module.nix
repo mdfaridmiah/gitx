@@ -4,7 +4,8 @@
 # from Nix options, validated with `gitx config validate` at build time. Tokens
 # never enter the Nix store: use tokenFile (sops-nix, agenix) or a one-time
 # `gitx auth login`. With manageGit, git includes gitx's generated config and
-# every switch regenerates it (`gitx git setup --files-only`).
+# every switch regenerates it (`gitx git setup --files-only`). The zsh and bash
+# integrations load `gitx shell init` (gitx use, completion).
 { self }:
 {
   config,
@@ -403,6 +404,22 @@ in
       '';
     };
 
+    enableZshIntegration = lib.hm.shell.mkZshIntegrationOption { inherit config; } // {
+      description = ''
+        Load gitx's shell integration in zsh: `gitx gh use <account>`,
+        `gitx git use <account>` and so on set the accounts of one terminal (plain
+        gh, glab, twg and git run as them), plus completion.
+      '';
+    };
+
+    enableBashIntegration = lib.hm.shell.mkBashIntegrationOption { inherit config; } // {
+      description = ''
+        Load gitx's shell integration in bash: `gitx gh use <account>`,
+        `gitx git use <account>` and so on set the accounts of one terminal (plain
+        gh, glab, twg and git run as them), plus completion.
+      '';
+    };
+
     manageGit = mkOption {
       type = types.bool;
       default = false;
@@ -449,6 +466,17 @@ in
     home.packages = [ finalPackage ];
 
     xdg.configFile."gitx/declarative.config".source = declarativeFile;
+
+    # After compinit (570), so completion registers.
+    programs.zsh.initContent = mkIf cfg.enableZshIntegration (
+      lib.mkOrder 851 ''
+        eval "$(${lib.getExe finalPackage} shell init zsh)"
+      ''
+    );
+
+    programs.bash.initExtra = mkIf cfg.enableBashIntegration ''
+      eval "$(${lib.getExe finalPackage} shell init bash)"
+    '';
 
     programs.git.includes = mkIf cfg.manageGit [
       { path = "${config.xdg.configHome}/gitx/git/gitconfig"; }

@@ -35,6 +35,8 @@ MD
   section "gitx gh, glab, bb, exec" exec
   section "gitx config" config
   section "gitx doctor" doctor
+  section "gitx use" use
+  section "gitx shell" shell
   section "gitx alias" alias
   section "gitx completion" completion
   section "gitx version" version
@@ -66,7 +68,8 @@ Manager module's `manageGit`) is in place. You do not run it yourself; see
 
 | Variable | Effect |
 |---|---|
-| `GITX_ACCOUNT` | Use this account, like `--account` (also for git credential requests to its host) |
+| `GITX_ACCOUNT` | Use this account where it fits (its provider, its host), also for git credential requests and SSH. Unlike `--account`, it is skipped where it does not fit. It beats the terminal's accounts below, so `gitx exec` sets it for its command |
+| `GITX_GH_ACCOUNT`, `GITX_GLAB_ACCOUNT`, `GITX_BB_ACCOUNT`, `GITX_GIT_ACCOUNT` | The terminal's account for gh, glab, twg and git, set by `gitx [gh\|glab\|bb\|git] use`; skipped where they do not fit, like `GITX_ACCOUNT`. Handy in a prompt |
 | `GITX_CONFIG_DIR` | Configuration directory (default `$XDG_CONFIG_HOME/gitx`, else `~/.config/gitx`) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | Base directories for configuration, state (backups, project index, auth failures) and data (opt-in file store) |
 | `GITX_KEYRING` | `auto` (default), `macos`, `secret-service` or `none` |

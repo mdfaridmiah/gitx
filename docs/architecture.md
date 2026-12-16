@@ -190,7 +190,7 @@ Unknown sections or keys are errors that name the file, so typos never pass sile
 - **Migrations:** each migration is a `cfg_migrate_vN_to_vN+1` function, run in order. The file is backed up before migrating. A config newer than the script supports is refused.
 
 ### Account resolution (`resolve_account`, pure logic, heavily tested)
-1. **Explicit:** `--account` or `GITX_ACCOUNT`. It must exist. If the target host is known and differs, error.
+1. **Explicit:** `--account`, then `GITX_ACCOUNT` (set by `gitx exec` for its command), then the terminal's account for the asking source (`GITX_GH_ACCOUNT`, `GITX_GLAB_ACCOUNT`, `GITX_BB_ACCOUNT`, or `GITX_GIT_ACCOUNT` for git and everything else; from `gitx [<source>] use`). It must exist. With `--account`, a host or provider that does not fit is an error; the variables are skipped there instead, so a terminal's account never blocks work on other hosts.
 2. **Project binding:** `git config --local gitx.account`. If it names an unknown account, or one whose host doesn't match the remote, that's an error (exit 8), not a fallback.
 3. **Directory rule:** the longest matching path prefix (path-component aware). It is skipped, not obeyed, when its account cannot serve the remote's host.
 4. **Remote detection.** Pick the target remote: `--remote`, else the upstream of the current branch, else `origin`, else the only remote. Parse the URL into host, owner, repo and username. Narrow the host's accounts by username in the URL, then by owner == login. Exactly one match wins.
@@ -273,7 +273,7 @@ Rules:
 **HTTPS credential helper** (`gitx credential get|store|erase`, hidden; git runs it):
 - Parses git's `key=value` lines with `IFS= read -r`. **Rejects NUL and CR** anywhere in the request (the CVE-2020-5260 / CVE-2024-52006 class of bugs). Unknown operations are ignored, as the protocol requires.
 - Answers only for https (or http on loopback) whose scheme and authority exactly equal the web URL of a host that has an account.
-- Account choice: a real username in the remote URL names the account (placeholders like `oauth2` or `x-access-token` don't). Otherwise the resolver in its strict helper mode: `GITX_ACCOUNT`, project binding, directory rule, the only account for the host, repository owner (with `credential.useHttpPath`), host default. The global default is never used. Anything unsure gives no answer.
+- Account choice: a real username in the remote URL names the account (placeholders like `oauth2` or `x-access-token` don't). Otherwise the resolver in its strict helper mode: `GITX_ACCOUNT`, `GITX_GIT_ACCOUNT`, project binding, directory rule, the only account for the host, repository owner (with `credential.useHttpPath`), host default. The global default is never used. Anything unsure gives no answer.
 - The repository is the one git works on: during `git clone`, git runs helpers from the parent directory with `GIT_DIR` pointing into the new clone, so a directory rule matches the clone's destination.
 - `erase` of a gitx token (the server rejected it) records the time for `gitx auth status` and prints a `gitx auth login <alias>` hint. A later `store` of the same token (git succeeded) clears it. gitx never deletes tokens on `erase`.
 
@@ -286,10 +286,11 @@ Rules:
 - A nested call (`GITX_CREDENTIAL_FALLBACK=1`) never answers, so gitx can never recurse into itself.
 
 **SSH:**
-- `gitx ssh keygen <alias>` wraps `ssh-keygen -t ed25519` (RSA for Azure later), default `~/.ssh/gitx_<alias>`. It never overwrites a file. Passphrases stay with ssh-keygen and ssh-agent or the Keychain; without a terminal, `--no-passphrase` must be explicit. `gitx ssh use <alias> <key>` adopts an existing key instead.
+- `gitx ssh keygen <alias>` wraps `ssh-keygen -t ed25519` (RSA for Azure later), default `~/.ssh/gitx_<alias>`. It never overwrites a file. Passphrases stay with ssh-keygen and ssh-agent or the Keychain; without a terminal, `--no-passphrase` must be explicit. `gitx ssh key <alias> <key>` adopts an existing key instead.
 - `--upload` registers the public key through the provider adapter (`provider_<kind>_ssh_key_add`: `gh ssh-key add`, `glab ssh-key add`, token only in their env). Bitbucket has no adapter yet (exit 7, with the settings URL).
 - The default mode sets per-repo `core.sshCommand = ssh -i <key> -o IdentitiesOnly=yes` (on `project assign`, recorded like identities) and per-directory through a rule's include, so remote URLs stay canonical. Changing an account's key updates `core.sshCommand` in the repositories assigned to it. Host-alias mode is optional (Phase 6).
 - `gitx ssh test [alias]` runs `ssh -T` with exactly that key against the host's `sshHost` (port included) and parses the greeting (GitHub `Hi <user>!`, GitLab `Welcome to GitLab, @<user>!`, Bitbucket `authenticated via ssh key` / `logged in as`). A different user than the account's login is an auth error (exit 3), as is `Permission denied`.
+- In a terminal with `gitx git use <alias>`, SSH to the account's host uses its key through a per-connection launcher (decision 13); other hosts keep their own SSH command.
 - `gitx ssh list` shows every key of accounts and rules: present, permissions (ssh refuses group/other-readable keys), fingerprint, and whether ssh-agent holds it.
 
 **Commit identity:** per project, `user.name/email` in `.git/config`; per directory, an `includeIf` rule.
@@ -330,7 +331,7 @@ Rules:
 
 ## 8. CLI command hierarchy
 
-Global flags: `-a/--account`, `--json`, `-q/--quiet`, `-v/--verbose`, `--debug`, `--no-input`, `--no-color`. Env: `GITX_ACCOUNT`, `GITX_CONFIG_DIR`, `NO_COLOR`.
+Global flags: `-a/--account`, `--json`, `-q/--quiet`, `-v/--verbose`, `--debug`, `--no-input`, `--no-color`. Env: `GITX_ACCOUNT`, `GITX_GH_ACCOUNT`, `GITX_GLAB_ACCOUNT`, `GITX_BB_ACCOUNT`, `GITX_GIT_ACCOUNT`, `GITX_CONFIG_DIR`, `NO_COLOR`.
 
 ```
 gitx account   add <provider|host> <alias> | list | show | current | use <alias> | remove | rename
@@ -440,6 +441,7 @@ Each phase ends with shellcheck, shfmt, bats, a security review and doc updates.
 10. **Keep the name `gitx`.** Distributed via our own tap; the GitX cask clash is documented.
 11. **Live fallback to existing credential helpers** instead of replacing them (gh's approach) or copying their list into gitx's file. Users keep osxkeychain/GCM for gitx hosts, gitx tokens never leak into them, and nothing goes stale. The cost: gitx reimplements how git invokes helpers, and each request reads the helper chain from git config.
 12. **Aliases are symlinks, applied by `gitx alias sync`.** `gitx.alias` in the config is the source of truth; `sync` makes the links match it (like `home-manager switch`), and `add`/`remove` are shortcuts that edit the config and sync one name. Links are real commands, so they work in scripts, IDEs and every shell, unlike shell functions from an init script. gitx records the links it makes (`~/.local/state/gitx/aliases`) and deletes only those. gitx does not sync on every run: read-only commands and git's credential calls never write to a bin directory. The cost: one command after editing the file.
+13. **Accounts per terminal, per source, through launchers, not a token in the shell.** `gitx <source> use <account>` (a shell function from `gitx shell init`, since a command cannot change its parent shell; the command prints shell code on fd 3 and everything else on stderr) sets that terminal's account for one source: `gh`, `glab`, `bb` (twg) or `git`. An account always names its source (no `gitx use <account>`): an account name alone does not say which tool should run as it. `gitx use` shows them all, `gitx use --off` drops them all. Each source has its own variable (`GITX_GH_ACCOUNT`, ..., `GITX_GIT_ACCOUNT`), so one terminal can run gh as one account and push as another. A CLI source puts a launcher directory (`~/.local/state/gitx/shims/<provider>`) first on that terminal's PATH; the launcher runs `gitx gh` (or glab, twg), which fetches the token for that one call, so the token never sits in the shell's environment where every program started there could read it. Scripts started from the terminal follow it, because they inherit PATH. gitx strips launcher directories from its own PATH first thing, so it can never run itself in a loop. The git source covers everything git does as an account: HTTPS credentials (the helper reads `GITX_GIT_ACCOUNT`), commits (the account's identity as `GIT_CONFIG_*` entries) and SSH: git has no per-host SSH setting, so `core.sshCommand` (a `GIT_CONFIG_*` entry) names a launcher called `ssh` (so git passes OpenSSH options) that asks `gitx ssh command` which command to run, per connection: the account's key for the account's own host, else exactly what git would have run (the repository's or a rule's `core.sshCommand`, else `ssh`), run in git's environment, not gitx's. `GITX_ACCOUNT` (set by `gitx exec` for its command) beats the terminal's variables. The cost: each gh call and each SSH connection goes through gitx (about 70 ms). ssh offers keys that ssh-agent holds before `-i` keys, so a key that the user's ssh config gives the host and the agent holds wins; gitx detects that (`doctor`, `ssh test`, `git use`) and says how to fix it instead of disabling the agent.
 
 ## Quality gates
 

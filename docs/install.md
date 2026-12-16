@@ -105,15 +105,25 @@ you pass `--force`, never overwrites a file, and deletes only links it made
 (recorded in `~/.local/state/gitx/aliases`). `gitx doctor` checks that every
 alias still runs gitx.
 
-## Shell completion
+## Shell integration and completion
 
 ```sh
-eval "$(gitx completion bash)"   # in ~/.bashrc (works with bash 3.2)
-eval "$(gitx completion zsh)"    # in ~/.zshrc
+gitx shell setup                 # adds one line to ~/.zshrc or ~/.bashrc, after a backup
 ```
 
-The Nix package installs both completions, so Home Manager and NixOS shells
-pick them up without this.
+It loads `gitx shell init`, which gives you `gitx gh use <account>`,
+`gitx git use <account>` and so on (accounts per terminal, see the README) and completion, for gitx and every alias. zsh
+completion needs `compinit` before that line. To write the line yourself:
+
+```sh
+eval "$(gitx shell init zsh)"    # in ~/.zshrc
+eval "$(gitx shell init bash)"   # in ~/.bashrc (works with bash 3.2)
+```
+
+With Home Manager, `programs.gitx` loads it for you (`enableZshIntegration`,
+`enableBashIntegration`), and gitx does not edit a startup file Nix manages.
+For completion only: `eval "$(gitx completion zsh)"`. The Nix package installs
+both completions, so Home Manager and NixOS shells have completion either way.
 
 ## First steps
 
@@ -129,6 +139,7 @@ cd ~/src/some-repo && gitx account current
 
 ```sh
 gitx git rollback                 # removes the include from your git config
+gitx shell rollback               # removes the line from ~/.zshrc or ~/.bashrc
 gitx auth logout <alias> --purge  # for each account: deletes the tokens gitx stores
 nix profile remove gitx           # or delete the script
 rm -rf ~/.config/gitx ~/.local/state/gitx ~/.local/share/gitx

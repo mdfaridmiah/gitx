@@ -5,6 +5,21 @@
 # stubs' `ssh-key add` register keys there). Greetings follow each provider.
 set -euo pipefail
 printf '%s\n' "$*" >>"${STUB_STATE:?}/ssh.argv"
+if [[ ${1:-} == -G ]]; then
+  # `ssh -G`: the identity files, from -i and then from the "ssh config"
+  # ($STUB_STATE/ssh-config-identities, one path per line)
+  while (($# > 0)); do
+    if [[ $1 == -i ]]; then
+      printf 'identityfile %s\n' "$2"
+      shift
+    fi
+    shift
+  done
+  if [[ -f ${STUB_STATE}/ssh-config-identities ]]; then
+    sed 's/^/identityfile /' "${STUB_STATE}/ssh-config-identities"
+  fi
+  exit 0
+fi
 key="" target=""
 while (($# > 0)); do
   case $1 in

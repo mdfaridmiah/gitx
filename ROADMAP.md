@@ -56,6 +56,8 @@ Every item is done only when it passes `shellcheck`, `shfmt -d` and `bats test/`
 - [x] E2E: fresh HOME + Home Manager activation with a test config -> `git push` works with no interactive steps (`checks.home-manager` in the sandbox, `make test-hm` with the real `activate`)
 - [x] E2E: real `git push`/`clone` through helper to local server; `~/.gitconfig` preserved byte-identical
 - [x] Docs: README, install, CLI reference (generated, kept current by a test), configuration, security, troubleshooting
+- [x] Accounts per terminal, one per source: `gitx <gh|glab|bb|git> use <account>|--off`, `gitx use [--off]` (plain gh/glab/twg through launchers on that terminal's PATH; git: HTTPS credentials, SSH key for the account's host, commit identity; no token in the shell), `gitx shell init|setup|rollback`, Home Manager `enableZshIntegration`/`enableBashIntegration`
+- [x] Detect ssh-agent keys that shadow an account's key (`doctor`, `ssh test`, `git use`)
 - [ ] Release v0.1.0
 
 ## Phase 6 - Advanced

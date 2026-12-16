@@ -27,6 +27,8 @@ Commands:
   git          Wire git to gitx: credential helper, per-directory identity
   config       Inspect, validate and edit configuration
   doctor       Check dependencies, credentials, git wiring and SSH keys
+  use          What this terminal uses; set one per source: gitx gh use <account>
+  shell        Shell integration for gitx use: init, setup, rollback
   alias        Extra command names for gitx, e.g. gx
   completion   Print a shell completion script (bash, zsh)
   version      Show the version
@@ -178,7 +180,7 @@ Commands:
                      it the account's key. Never overwrites a file. ssh-keygen asks
                      for the passphrase; --upload adds the public key to GitHub or
                      GitLab as the account (gh / glab)
-  use <alias> <key> [--upload]
+  key <alias> <key> [--upload]
                      Make an existing private key the account's key
   list               Keys of accounts and directory rules: present, permissions,
                      fingerprint, loaded in ssh-agent
@@ -187,9 +189,10 @@ Commands:
                      account that applies here
 
 git uses an account's key through core.sshCommand (ssh -i <key> -o
-IdentitiesOnly=yes) in repositories assigned with 'gitx project assign', and
-a rule's key (--ssh-key) under its directory, so remote URLs stay unchanged.
-Changing an account's key updates its assigned repositories.
+IdentitiesOnly=yes) in repositories assigned with 'gitx project assign', a
+rule's key (--ssh-key) under its directory, and in a terminal with 'gitx git
+use <alias>' for the account's host, so remote URLs stay unchanged. Changing
+an account's key updates its assigned repositories.
 ```
 
 ## gitx git
@@ -206,6 +209,8 @@ Commands:
   status                What is wired: the include, the credential helpers git
                         asks for each host with accounts, and the directory rules
   rollback [--dry-run]  Remove the include block and gitx's managed git config
+  use [<alias> | --off] This terminal's account for git: HTTPS, SSH and commits
+                        (see 'gitx help use')
 
 For every host that has an account in gitx, git asks 'gitx credential' for HTTPS
 credentials. gitx answers with the account that applies to the repository
@@ -235,6 +240,9 @@ environment (gh: GH_TOKEN/GH_ENTERPRISE_TOKEN + GH_HOST, glab: GITLAB_TOKEN +
 GITLAB_HOST, twg: TWG_BBC_TOKEN + TWG_USER; exec: those plus GITX_TOKEN,
 GITX_ACCOUNT, GITX_PROVIDER, GITX_HOST, GITX_LOGIN). gitx flags must come
 before the command.
+
+'gitx gh use <alias>' (glab, bb) makes plain gh in this terminal run as the
+account (see 'gitx help use'); 'gitx gh -- use' passes 'use' on to gh.
 ```
 
 ## gitx config
@@ -262,6 +270,61 @@ macOS, for GUI apps), Nix store paths in your git or ssh config, SSH keys,
 and the account that applies in the current repository.
 
 --quiet prints only warnings and failures. Exits 1 when a check fails.
+```
+
+## gitx use
+
+```text
+Usage: gitx <gh|glab|bb|git> use [<account> | --off]
+       gitx use [--off]
+
+Make this terminal use an account, while other terminals use others. Each
+source uses its own account:
+
+  gitx gh use ailab      # plain gh in this terminal runs as ailab
+  gitx git use applab    # git pushes, pulls and commits as applab
+  gitx use               # what this terminal uses
+  gitx gh use --off      # gh back to normal (gitx use --off: everything)
+
+Sources:
+  gh, glab, bb   Plain gh, glab or twg (GitHub, GitLab, Bitbucket accounts)
+                 runs through a small launcher that gitx puts first on PATH.
+                 It gets the token from gitx for each call, so the token is
+                 never in the terminal's environment. Programs started from
+                 the terminal, such as scripts, follow it too. gh's own
+                 commands for its logins (gh auth login, switch, logout,
+                 refresh, setup-git) keep working on gh's logins.
+  git            git's credential helper answers with the account on its
+                 host (HTTPS), SSH to its host uses the account's key (see
+                 gitx ssh key), and commits use its identity, if it has one.
+
+Everywhere else (other providers, other hosts) gitx's usual rules apply. The
+choices are in GITX_GH_ACCOUNT, GITX_GLAB_ACCOUNT, GITX_BB_ACCOUNT and
+GITX_GIT_ACCOUNT, e.g. for your prompt.
+
+A command cannot change the terminal it runs in, so gitx use runs through
+the shell integration: set it up once with gitx shell setup.
+```
+
+## gitx shell
+
+```text
+Usage: gitx shell <command>
+
+Commands:
+  setup [zsh|bash] [--dry-run]
+                Add the integration to ~/.zshrc or ~/.bashrc (default: your
+                login shell), after a backup. With Home Manager, use
+                programs.gitx.enableZshIntegration instead
+  rollback [--dry-run]
+                Remove what gitx shell setup added
+  init <zsh|bash>
+                Print the integration: gitx use, and completion. For your
+                own startup file: eval "$(gitx shell init zsh)"
+
+The integration defines a function per name (gitx and each alias) that runs
+'use' in the current shell and everything else unchanged. zsh completion
+needs compinit loaded before it.
 ```
 
 ## gitx alias
@@ -339,7 +402,8 @@ Manager module's `manageGit`) is in place. You do not run it yourself; see
 
 | Variable | Effect |
 |---|---|
-| `GITX_ACCOUNT` | Use this account, like `--account` (also for git credential requests to its host) |
+| `GITX_ACCOUNT` | Use this account where it fits (its provider, its host), also for git credential requests and SSH. Unlike `--account`, it is skipped where it does not fit. It beats the terminal's accounts below, so `gitx exec` sets it for its command |
+| `GITX_GH_ACCOUNT`, `GITX_GLAB_ACCOUNT`, `GITX_BB_ACCOUNT`, `GITX_GIT_ACCOUNT` | The terminal's account for gh, glab, twg and git, set by `gitx [gh\|glab\|bb\|git] use`; skipped where they do not fit, like `GITX_ACCOUNT`. Handy in a prompt |
 | `GITX_CONFIG_DIR` | Configuration directory (default `$XDG_CONFIG_HOME/gitx`, else `~/.config/gitx`) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | Base directories for configuration, state (backups, project index, auth failures) and data (opt-in file store) |
 | `GITX_KEYRING` | `auto` (default), `macos`, `secret-service` or `none` |

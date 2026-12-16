@@ -29,9 +29,10 @@ $ gitx gh pr list                             # gh, as the account that applies 
 - `gitx auth login | logout | status | import glab`
 - `gitx project show | detect | assign | unassign | list | rule add|list|remove`
 - `gitx identity add | list | show | use | remove`: commit identity per repository, directory or account
-- `gitx ssh keygen | use | list | test`: an SSH key per account (`keygen --upload` adds it via gh/glab), checked against the login
+- `gitx ssh keygen | key | list | test`: an SSH key per account (`keygen --upload` adds it via gh/glab), checked against the login
 - `gitx git setup | status | rollback`: the credential helper and per-directory identity / SSH key. Your other credential helpers (osxkeychain, GCM) keep working, and never get a copy of a gitx token.
 - `gitx gh | glab | bb | exec -- <cmd>`: run tools as the right account
+- `gitx <gh|glab|bb|git> use <account> | --off`, `gitx use [--off]`: accounts per terminal, one per source, for plain `gh`, `glab`, `twg` and `git` (`gitx shell setup` once)
 - `gitx doctor`: dependencies, credentials, git wiring (including GUI apps on macOS), SSH keys
 - `gitx alias add | list | remove | sync`: extra names for gitx, e.g. `gx`
 - `gitx host`, `gitx provider`, `gitx config`, `gitx completion bash | zsh`, `gitx version`
@@ -126,6 +127,41 @@ programs.gitx = {
 - **Tokens:** they never go into Nix. Use `tokenFile` (sops-nix, agenix), or run `gitx auth login <alias>` once for the keyring; GitHub accounts use your `gh` logins.
 - **`mutable`:** with the default `mutable = true`, gitx commands still add accounts and choices in `~/.config/gitx/config` next to the Nix layer. `mutable = false` makes your dotfiles the only source.
 
+### Accounts per terminal
+
+Work as several accounts at once, one per terminal, with the plain tools. Each
+source (`gh`, `glab`, `bb`, `git`) gets its own account:
+
+```console
+$ gitx shell setup              # once: adds one line to ~/.zshrc (or ~/.bashrc), after a backup
+
+# terminal 1                                # terminal 2
+$ gitx gh use alice                         $ gitx gh use bob
+$ gitx git use alice                        $ gitx git use bob
+$ gh pr list        # as alice              $ gh pr list        # as bob
+$ git push          # as alice              $ git push          # as bob
+```
+
+They can differ in one terminal too:
+
+```console
+$ gitx gh use alice             # plain gh runs as alice
+$ gitx git use bob              # git pushes (HTTPS and SSH) and commits as bob
+$ gitx use                      # this terminal uses 'alice' for gh and 'bob' for git
+$ gitx gh use --off             # gh back to normal; gitx use --off: everything
+```
+
+- **Sources:** `gh`, `glab` and `bb` (plain `twg`) for the providers' CLIs, and `git`: HTTPS credentials and SSH for the account's host (SSH with the account's key, see `gitx ssh key`), and commits, if the account has an identity. A source takes accounts of its own provider (`gh`: GitHub); `git` takes any. Scripts started from the terminal follow it too, and new terminals start as usual.
+- **The token stays out of your shell.** `gitx gh use` puts a small launcher first on that terminal's PATH; each `gh` call asks gitx for the token for that one call. Other terminals, and gh's own active account, are untouched; `gh auth login` and `gh auth switch` keep managing gh's logins.
+- **Where it does not fit** (another provider or host), gitx's usual rules apply.
+- **Home Manager:** `programs.gitx` loads the integration in zsh and bash for you (`enableZshIntegration`, `enableBashIntegration`).
+- **Show it in your prompt** (zsh: `setopt PROMPT_SUBST` first):
+
+  ```sh
+  PROMPT='${GITX_GIT_ACCOUNT:+[$GITX_GIT_ACCOUNT] }'$PROMPT   # zsh; bash: PS1='${GITX_GIT_ACCOUNT:+[$GITX_GIT_ACCOUNT] }'$PS1
+  # also GITX_GH_ACCOUNT, GITX_GLAB_ACCOUNT, GITX_BB_ACCOUNT
+  ```
+
 ### Aliases: a shorter name such as `gx`
 
 An alias runs gitx itself: help, hints and errors show the name you typed, and git keeps using `gitx credential`. Pick one way per machine.
@@ -154,7 +190,7 @@ programs.gitx = {
 
 ```sh
 gitx alias sync                     # or in one step: gitx alias add gx
-eval "$(gitx completion zsh)"       # reload completion for the new name
+# then open a new terminal, for the new name's completion
 ```
 
 - **Safety:** gitx refuses a name another command already has (`gs` is Ghostscript) unless you pass `--force`, never overwrites a file, and won't link to a `/nix/store` path, because that link would break on the next upgrade.
