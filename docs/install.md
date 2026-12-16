@@ -24,8 +24,10 @@ nix run github:mdfaridmiah/gitx -- version      # try it without installing
 nix profile install github:mdfaridmiah/gitx     # install
 ```
 
-The package wraps gitx with its hard dependencies (git, jq, curl, OpenSSH,
-coreutils, and libsecret on Linux), so they need not be on your `PATH`. gh and
+The package wraps gitx with its hard dependencies (jq, curl, coreutils, and
+libsecret on Linux), so they need not be on your `PATH`. git and OpenSSH come
+too, but your own git and ssh win when they are on your `PATH`, since they read
+your `~/.gitconfig` and `~/.ssh/config` (Apple's ssh, with `UseKeychain`). gh and
 glab are not bundled, because you only need the ones for your providers and
 probably manage them already. To bundle them:
 

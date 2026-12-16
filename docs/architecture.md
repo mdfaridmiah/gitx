@@ -45,7 +45,7 @@ Required: `bash >= 3.2`, `git >= 2.30`, `jq`, `curl`, plus `gh` (GitHub accounts
 - **Flake:** `flake.nix` exposes `packages.default`, `apps.default`, `devShells.default` and `checks`.
   - Install with `nix profile install github:mdfaridmiah/gitx`.
   - Try without installing: `nix run github:mdfaridmiah/gitx -- <args>`.
-- **Package:** the same `gitx` script as every other channel, wrapped with `makeWrapper --prefix PATH` for its hard dependencies: git, jq, curl, openssh, coreutils, plus libsecret on Linux. Completions are installed with `installShellCompletion`.
+- **Package:** the same `gitx` script as every other channel, wrapped with `makeWrapper --prefix PATH` for its hard dependencies: jq, curl, coreutils, plus libsecret on Linux. git and openssh come with `--suffix PATH`, only as a fallback: they read the user's own `~/.gitconfig` and `~/.ssh/config` and run in the user's terminal, so gitx must use the same git and ssh as the user (Nix's OpenSSH rejects Apple's `UseKeychain`, for one). Completions are installed with `installShellCompletion`.
 - **Provider CLIs are not bundled.** gh, glab and twg are only needed for providers in use; twg is proprietary and likely not in nixpkgs; and users usually already manage gh/glab themselves. The opt-in override `gitx.override { withGh = true; withGlab = true; }` bundles them.
 - **macOS Keychain:** always `/usr/bin/security` by absolute path, since it cannot come from Nix.
 - **Never write `/nix/store` paths into user config.**

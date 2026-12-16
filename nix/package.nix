@@ -39,14 +39,19 @@ let
     gawk
     gnugrep
     gnused
-    git
     jq
     curl
-    openssh
   ]
   ++ lib.optional stdenvNoCC.hostPlatform.isLinux libsecret
   ++ lib.optional withGh gh
   ++ lib.optional withGlab glab;
+  # git and ssh read the user's own ~/.gitconfig and ~/.ssh/config and run in
+  # the user's terminal, so gitx must use the same ones: these are only a
+  # fallback. (Nix's OpenSSH rejects Apple's UseKeychain, for one.)
+  userDeps = [
+    git
+    openssh
+  ];
 in
 stdenvNoCC.mkDerivation {
   pname = "gitx";
@@ -87,11 +92,12 @@ stdenvNoCC.mkDerivation {
 
   # After patchShebangs (fixupPhase), so the wrapped script keeps the fixed
   # shebang. --prefix keeps gitx's own tool versions first; the user's gh/glab
-  # are still found on their PATH.
+  # are still found on their PATH, and their git and ssh come before ours.
   postFixup = ''
     # A bash script's $0 is its own path, so the wrapper passes on the name
     # it was started as (gitx or an alias); gitx unsets it right away.
     wrapProgram $out/bin/gitx --prefix PATH : ${lib.makeBinPath runtimeDeps} \
+      --suffix PATH : ${lib.makeBinPath userDeps} \
       --run 'export GITX_ARGV0="$0"'
   '';
 
