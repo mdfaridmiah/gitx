@@ -32,6 +32,7 @@
         root = ./.;
         fileset = lib.fileset.unions [
           ./gitx
+          ./src
           ./docs/gen-cli-reference
           ./docs/cli.md
           ./test
@@ -104,8 +105,8 @@
               }
               ''
                 cd ${checkSrc}
-                shellcheck gitx docs/gen-cli-reference test/helpers.bash test/stubs/* test/*.bats
-                shfmt -d gitx docs/gen-cli-reference test/helpers.bash test/stubs/* test/*.bats
+                shellcheck gitx src/build docs/gen-cli-reference test/helpers.bash test/stubs/* test/*.bats
+                shfmt -d gitx src docs/gen-cli-reference test/helpers.bash test/stubs/* test/*.bats
                 touch $out
               '';
 

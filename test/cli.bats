@@ -130,6 +130,14 @@ setup() {
   assert_equal "$(jq -r .bash <<<"${output}")" "${expected}"
 }
 
+@test "gitx is built from the current src/" {
+  "${GITX_ROOT}/src/build" "${BATS_TEST_TMPDIR}/gitx"
+  if ! diff -u "${GITX_ROOT}/gitx" "${BATS_TEST_TMPDIR}/gitx"; then
+    echo "gitx is stale; run: make build" >&2
+    return 1
+  fi
+}
+
 @test "docs/cli.md is generated from the current help text" {
   cp -R "${GITX_ROOT}/gitx" "${GITX_ROOT}/docs" "${BATS_TEST_TMPDIR}/"
   "${BATS_TEST_TMPDIR}/docs/gen-cli-reference"

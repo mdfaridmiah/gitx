@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Build gitx, the single file every install channel ships (curl, Nix), from
+# the files in src/. Run `make build`; test/cli.bats fails when the committed
+# gitx is stale. Usage: src/build [<output>]   (default: gitx at the top)
+set -euo pipefail
+src=$(cd "$(dirname "$0")" && pwd -P)
+out=${1:-${src%/src}/gitx}
+
+# In this order: gitx.bash first (shebang, globals), main.bash last.
+# Functions can be defined in any order, so the order is for reading.
+files=(
+  gitx
+  core/util core/log core/err core/run core/prompt core/out
+  config/cfg config/host config/account config/secret
+  git/git
+  providers/provider providers/github providers/gitlab providers/bitbucket
+  auth resolve
+  git/cred git/gitcfg git/blocks git/project git/ssh
+  commands/common commands/version commands/config commands/account
+  commands/auth commands/host commands/provider commands/passthrough
+  commands/credential commands/project commands/identity commands/ssh
+  commands/git commands/doctor commands/alias commands/shell
+  sources/use sources/cli sources/git
+  cli/parse cli/help cli/completion cli/dispatch
+  main
+)
+
+# Every file in src/ must be listed, so none is left out of gitx silently.
+listed=$'\n'$(printf '%s\n' "${files[@]}")$'\n'
+while IFS= read -r f; do
+  f=${f#"${src}/"}
+  if [[ ${listed} != *$'\n'"${f%.bash}"$'\n'* ]]; then
+    printf 'src/build: src/%s is not listed in src/build\n' "${f}" >&2
+    exit 1
+  fi
+done < <(find "${src}" -name '*.bash' | LC_ALL=C sort)
+
+tmp="${out}.tmp.$$"
+trap 'rm -f "${tmp}"' EXIT
+{
+  for f in "${files[@]}"; do
+    if [[ ${f} == gitx ]]; then
+      # the shebang, then the notice, then the rest of gitx.bash
+      sed -n 1p "${src}/gitx.bash"
+      printf '#\n# Generated from src/ by src/build. Do not edit: change src/ and run make build.\n'
+      sed 1d "${src}/gitx.bash"
+      continue
+    fi
+    printf '\n# --- src/%s.bash %s\n\n' "${f}" "$(printf '%*s' $((62 - ${#f})) '' | tr ' ' '-')"
+    cat "${src}/${f}.bash"
+  done
+} >"${tmp}"
+chmod 755 "${tmp}"
+mv "${tmp}" "${out}"

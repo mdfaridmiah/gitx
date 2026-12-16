@@ -14,6 +14,12 @@ shell_variant = bash
 binary_next_line = true
 switch_case_indent = true
 
+# scripts without an extension
+[{src/build,docs/gen-cli-reference}]
+shell_variant = bash
+binary_next_line = true
+switch_case_indent = true
+
 [*.bats]
 shell_variant = bats
 binary_next_line = true

@@ -368,7 +368,8 @@ $ gitx account list
 
 ```
 gitx/
-  gitx                      # THE executable: single bash script, sectioned by namespace
+  gitx                      # THE executable: one bash script, generated from src/ by src/build
+  src/                      # the program in files: core/ config/ providers/ git/ commands/ sources/ cli/
   completions/gitx.bash  completions/_gitx
   install.sh                # checksum-verified installer
   flake.nix  flake.lock     # Nix package, app, dev shell, checks (Home Manager module later)
@@ -377,10 +378,10 @@ gitx/
     stubs/                  # fake gh, glab, twg, security, secret-tool, curl-server helpers
     helpers.bash            # sandbox HOME/XDG, temp git repos
   docs/                     # architecture, cli reference, configuration, providers, security, troubleshooting, install
-  .github/workflows/        # ci.yml (shellcheck, shfmt, bats on macOS bash 3.2 + Ubuntu bash 5), release.yml
+  .github/workflows/        # ci.yml (nix flake check on Ubuntu + macOS, bats on stock macOS bash 3.2), release.yml
   README.md CONTRIBUTING.md SECURITY.md ROADMAP.md LICENSE   (CHANGELOG generated at release)
 ```
-The script ends with `[[ "${BASH_SOURCE[0]}" == "$0" ]] && main "$@"`, so bats tests can `source` it and call functions directly. Section order inside the script: header/strict mode, `log_`/`err_`, `run_`, `cfg_`, `secret_`, `git_`, `ssh_`, `provider_*`, `resolve_`, `svc_`, `cli_`, `main`. If it grows past about 3k lines, we split into `lib/*.sh` with a concat step at release (decided then, not now).
+The script runs `main` only when executed, not sourced, so bats tests can `source` it and call functions directly. Past 8k lines, the source moved to `src/`, one file per layer, provider, command (with its help text, `help_<topic>`) and `gitx use` source; `src/build` joins them in a fixed order into `gitx`, which stays committed so every channel (curl, Nix) ships one file and every `gh` call and SSH connection through a `gitx use` launcher starts one file, not ~50. A test fails when `gitx` is stale, as with `docs/cli.md`. shellcheck runs on the whole `gitx` (it needs every function at once), shfmt on each part.
 
 ---
 
@@ -429,7 +430,7 @@ Each phase ends with shellcheck, shfmt, bats, a security review and doc updates.
 
 ## 13. Key decisions and trade-offs
 
-1. **Bash single script.** Fast to iterate, no build step, natural fit for orchestration. The costs: bash 3.2 constraints, no native Windows, and more discipline needed for safety, which shellcheck and tests enforce.
+1. **Bash, shipped as a single script** (built from `src/`, see section 9). Fast to iterate, natural fit for orchestration. The costs: bash 3.2 constraints, no native Windows, and more discipline needed for safety, which shellcheck and tests enforce.
 2. **git-config format for gitx config**, instead of TOML. Git provides parsing, locking and atomic writes. The cost: less familiar than TOML, and comments are kept only for hand edits.
 3. **jq is a hard dependency.** Safe JSON both ways, a single small binary.
 4. **gh/glab/twg required per provider.** Almost no provider HTTP code and full features. The costs: coupling to their flags and JSON (pinned-version contract tests, min versions in `doctor`), GitLab and Bitbucket tokens still stored by gitx, and twg is young.

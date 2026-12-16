@@ -18,7 +18,8 @@ shfmt, python3 and OpenSSH yourself.
 
 | Command | What it runs |
 |---|---|
-| `make lint` | shellcheck and `shfmt -d` on the script, test helpers, stubs and tests |
+| `make build` | build `gitx` from `src/` (`make lint`, `test` and `docs` build first) |
+| `make lint` | shellcheck on `gitx`, `shfmt -d` on `src/`, and both on test helpers, stubs and tests |
 | `make test` | the bats suite (bash 5 in the dev shell) |
 | `make test-bash32` | the suite under stock macOS `/bin/bash` 3.2, the oldest bash gitx supports |
 | `make test-contract` | contract tests against the real gh and glab |
@@ -32,10 +33,15 @@ CI runs the same on Ubuntu and macOS.
 
 ## Where things are
 
-- `gitx` is the whole program: one bash script, in sections by prefix
-  (`util_ log_ err_ run_ cfg_ host_ account_ secret_ git_ resolve_ cred_
-  gitcfg_ project_ ssh_ out_ cmd_ cli_`). The rules at its top apply to every
-  line.
+- `src/` is the program, in files by layer: `core/` (`util_ log_ err_ run_
+  prompt_ out_`), `config/` (`cfg_ host_ account_ secret_`), `providers/` (one
+  file per provider), `auth.bash`, `resolve.bash`, `git/` (`git_ cred_ gitcfg_
+  block_ project_ ssh_`), `commands/` (one file per command, with its help
+  text), `sources/` (`gitx <source> use`), `cli/` and `main.bash`. The rules at
+  the top of `src/gitx.bash` apply to every line.
+- `gitx` is generated from them by `src/build` (`make build`): one file, so
+  every install channel ships one script. Never edit it by hand; a test fails
+  when it is stale. A new file in `src/` goes into the list in `src/build`.
 - `test/*.bats` are the tests, one file per area; `test/stubs/` fake gh, glab,
   twg, ssh, security and secret-tool; `test/support/fake_server.py` is a local
   Git hosting server (APIs and smart HTTP) for real `git push` tests.
@@ -71,8 +77,8 @@ Tests must not depend on the machine: they run in a sandboxed `HOME` with
 
 ## Documentation
 
-- `docs/cli.md` is generated from the help text: change the help in `gitx`,
-  then run `make docs`. A test fails when the file is stale.
+- `docs/cli.md` is generated from the help text: change the help (`help_<topic>`
+  in `src/`), then run `make docs`. A test fails when the file is stale.
 - `CHANGELOG.md` is generated from commits; never edit it by hand.
 - Update `docs/configuration.md`, `docs/security.md` or
   `docs/troubleshooting.md` when behavior they describe changes, and record
