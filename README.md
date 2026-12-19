@@ -25,7 +25,7 @@ $ cd ~/src/client-app && gitx project assign work   # an explicit choice for one
 $ gitx gh pr list                             # gh, as the account that applies here
 ```
 
-- `gitx account add | list | show | current | use | rename | remove`
+- `gitx account add | list | show | current | use | rename | remove` (short: `gitx acc`)
 - `gitx auth login | logout | status | import glab`
 - `gitx project show | detect | assign | unassign | list | rule add|list|remove`
 - `gitx identity add | list | show | use | remove`: commit identity per repository, directory or account
@@ -40,6 +40,7 @@ $ gitx gh pr list                             # gh, as the account that applies 
 
 ## Documentation
 
+- [Multiple accounts](docs/multiple-accounts.md): how gitx keeps GitHub, GitLab and Bitbucket accounts apart and picks one for `gh`, `glab`, `twg` and `git` (start here)
 - [Installing](docs/install.md): Nix, Home Manager, plain script, completions
 - [Configuration](docs/configuration.md): every key and Home Manager option, and how gitx picks an account
 - [CLI reference](docs/cli.md): every command, exit codes, environment variables (generated from `gitx help`)

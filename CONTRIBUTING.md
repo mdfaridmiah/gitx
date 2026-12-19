@@ -80,9 +80,9 @@ Tests must not depend on the machine: they run in a sandboxed `HOME` with
 - `docs/cli.md` is generated from the help text: change the help (`help_<topic>`
   in `src/`), then run `make docs`. A test fails when the file is stale.
 - `CHANGELOG.md` is generated from commits; never edit it by hand.
-- Update `docs/configuration.md`, `docs/security.md` or
-  `docs/troubleshooting.md` when behavior they describe changes, and record
-  design decisions in `docs/architecture.md`.
+- Update `docs/multiple-accounts.md`, `docs/configuration.md`,
+  `docs/security.md` or `docs/troubleshooting.md` when behavior they describe
+  changes, and record design decisions in `docs/architecture.md`.
 
 ## Commits
 
