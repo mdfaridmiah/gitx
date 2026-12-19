@@ -3,6 +3,11 @@
 cli_dispatch() {
   local cmd=${CLI_ARGS[0]:-}
   local -a rest=()
+  # short command names
+  case ${cmd} in
+    acc) cmd=account ;;
+    *) ;;
+  esac
   if ((${#CLI_ARGS[@]} > 1)); then
     rest=("${CLI_ARGS[@]:1}")
   fi

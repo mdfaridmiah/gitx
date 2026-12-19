@@ -89,8 +89,8 @@ _gitx() {
         COMPREPLY=($(compgen -W "zsh bash" -- "$cur"))
       fi
       ;;
-    account)
-      if [[ $prev == account ]]; then
+    account | acc)
+      if [[ $prev == "$cmd" ]]; then
         COMPREPLY=($(compgen -W "add list show current use rename remove" -- "$cur"))
       elif [[ " show use rename remove " == *" $prev "* ]]; then
         COMPREPLY=($(compgen -W "$(gitx account list --quiet 2>/dev/null)" -- "$cur"))
@@ -197,7 +197,7 @@ _gitx() {
     command) _describe -t commands 'gitx command' commands ;;
     args)
       case $line[1] in
-        account)
+        account | acc)
           if (( CURRENT == 2 )); then
             _values 'account command' add list show current use rename remove
           elif [[ $line[2] == (show|use|rename|remove) ]]; then

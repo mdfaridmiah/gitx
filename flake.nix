@@ -19,9 +19,10 @@
     }:
     let
       inherit (nixpkgs) lib;
+      # No x86_64-darwin: nixpkgs dropped Intel Macs in 26.11. The plain
+      # gitx script still runs there on the stock bash 3.2.
       systems = [
         "aarch64-darwin"
-        "x86_64-darwin"
         "aarch64-linux"
         "x86_64-linux"
       ];

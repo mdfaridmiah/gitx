@@ -108,6 +108,20 @@ setup() {
   assert_contains "${output}" "complete -F _gitx gitx"
 }
 
+@test "bash completion completes subcommands after account and acc" {
+  local script
+  script=$(gitx completion bash)
+  run bash -c "${script}"'
+    for cmd in account acc; do
+      COMP_WORDS=(gitx "${cmd}" re) COMP_CWORD=2 COMPREPLY=()
+      _gitx
+      printf "%s:%s\n" "${cmd}" "${COMPREPLY[*]}"
+    done'
+  assert_success
+  assert_contains "${output}" "account:rename remove"
+  assert_contains "${output}" "acc:rename remove"
+}
+
 @test "zsh completion is valid zsh" {
   if ! command -v zsh >/dev/null; then
     skip "zsh not installed"

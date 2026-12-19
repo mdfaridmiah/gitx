@@ -4102,6 +4102,7 @@ cmd_config_edit() {
 help_account() {
   cat <<'EOF'
 Usage: gitx account <command>
+       gitx acc <command>       (short form)
 
 Commands:
   add <provider|host> <alias>   Add an account and log in to it
@@ -8435,6 +8436,7 @@ cli__help_text() {
   local topic=${1:-}
   case ${topic} in
     "" | help) topic=gitx ;;
+    acc) topic=account ;;
     gh | glab | bb | exec) topic=passthrough ;;
     credential) topic=git ;;
     gitx | passthrough) topic="" ;;
@@ -8454,7 +8456,7 @@ gitx - one CLI for multiple Git hosting accounts
 Usage: gitx [flags] <command> [args]
 
 Commands:
-  account      Add, list and switch accounts; which one applies here
+  account, acc Add, list and switch accounts; which one applies here
   auth         Log in and out, check tokens
   host         Self-hosted instances (GitHub Enterprise, GitLab)
   provider     Supported providers and their CLIs
@@ -8581,8 +8583,8 @@ _gitx() {
         COMPREPLY=($(compgen -W "zsh bash" -- "$cur"))
       fi
       ;;
-    account)
-      if [[ $prev == account ]]; then
+    account | acc)
+      if [[ $prev == "$cmd" ]]; then
         COMPREPLY=($(compgen -W "add list show current use rename remove" -- "$cur"))
       elif [[ " show use rename remove " == *" $prev "* ]]; then
         COMPREPLY=($(compgen -W "$(gitx account list --quiet 2>/dev/null)" -- "$cur"))
@@ -8689,7 +8691,7 @@ _gitx() {
     command) _describe -t commands 'gitx command' commands ;;
     args)
       case $line[1] in
-        account)
+        account | acc)
           if (( CURRENT == 2 )); then
             _values 'account command' add list show current use rename remove
           elif [[ $line[2] == (show|use|rename|remove) ]]; then
@@ -8767,6 +8769,11 @@ EOF
 cli_dispatch() {
   local cmd=${CLI_ARGS[0]:-}
   local -a rest=()
+  # short command names
+  case ${cmd} in
+    acc) cmd=account ;;
+    *) ;;
+  esac
   if ((${#CLI_ARGS[@]} > 1)); then
     rest=("${CLI_ARGS[@]:1}")
   fi

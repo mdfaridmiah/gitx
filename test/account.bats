@@ -26,6 +26,25 @@ user_config() {
   cat "${CFG_DIR}/config"
 }
 
+@test "acc is a short form of account, help included" {
+  gh_has_login github.com farid-acme "${GH_WORK}" active
+  run gitx acc add github work --login farid-acme
+  assert_success
+  assert_contains "${output}" "added account 'work'"
+  run gitx acc ls --quiet
+  assert_success
+  assert_equal "${output}" "work"
+  run gitx account list --quiet
+  assert_equal "${output}" "work"
+
+  run gitx acc --help
+  assert_success
+  assert_contains "${output}" "Usage: gitx account"
+  run gitx help acc
+  assert_success
+  assert_contains "${output}" "gitx acc <command>"
+}
+
 @test "add github: adopts an existing gh login without changing gh's active account" {
   gh_has_login github.com farid "${GH_PERSONAL}" active
   gh_has_login github.com farid-acme "${GH_WORK}"

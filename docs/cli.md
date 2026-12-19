@@ -15,7 +15,7 @@ gitx - one CLI for multiple Git hosting accounts
 Usage: gitx [flags] <command> [args]
 
 Commands:
-  account      Add, list and switch accounts; which one applies here
+  account, acc Add, list and switch accounts; which one applies here
   auth         Log in and out, check tokens
   host         Self-hosted instances (GitHub Enterprise, GitLab)
   provider     Supported providers and their CLIs
@@ -52,6 +52,7 @@ Run 'gitx help <command>' for details. https://github.com/mdfaridmiah/gitx
 
 ```text
 Usage: gitx account <command>
+       gitx acc <command>       (short form)
 
 Commands:
   add <provider|host> <alias>   Add an account and log in to it

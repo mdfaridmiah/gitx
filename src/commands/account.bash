@@ -4,6 +4,7 @@
 help_account() {
   cat <<'EOF'
 Usage: gitx account <command>
+       gitx acc <command>       (short form)
 
 Commands:
   add <provider|host> <alias>   Add an account and log in to it

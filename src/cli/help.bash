@@ -9,6 +9,7 @@ cli__help_text() {
   local topic=${1:-}
   case ${topic} in
     "" | help) topic=gitx ;;
+    acc) topic=account ;;
     gh | glab | bb | exec) topic=passthrough ;;
     credential) topic=git ;;
     gitx | passthrough) topic="" ;;
@@ -28,7 +29,7 @@ gitx - one CLI for multiple Git hosting accounts
 Usage: gitx [flags] <command> [args]
 
 Commands:
-  account      Add, list and switch accounts; which one applies here
+  account, acc Add, list and switch accounts; which one applies here
   auth         Log in and out, check tokens
   host         Self-hosted instances (GitHub Enterprise, GitLab)
   provider     Supported providers and their CLIs
